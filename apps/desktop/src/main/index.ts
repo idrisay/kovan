@@ -178,7 +178,9 @@ const sessions = new Sessions((text) => {
   return key && projects.has(key.split('-')[0]!) ? key : undefined;
 }, {
   hosts: new PtyHosts(app.getPath('userData'), (message) => host.log.info(message)),
-  statusDir: agentStatus.dir
+  statusDir: agentStatus.dir,
+  // The open sessions, to start again after a restart (item 188).
+  manifest: path.join(app.getPath('userData'), 'sessions.json')
 });
 const quickCommands = new QuickCommands(host, sessions);
 const detailHttp = new HttpClient(host.log);
@@ -704,9 +706,19 @@ app.whenReady().then(async () => {
   } catch (error) {
     host.log.warn('could not pick up sessions from the terminal host', error);
   }
+  // What no host gave back — the Mac restarted, or the host crashed — starts
+  // again from the saved list (item 188): Claude on its conversation, the
+  // rest as a shell in their folder.
+  try {
+    await agentStatus.refreshHook();
+    const reopened = await sessions.reopen((saved) => agents.reopenPlan(saved));
+    if (reopened) host.log.info(`reopened ${reopened} session(s) after a restart`);
+  } catch (error) {
+    host.log.warn('could not reopen the saved sessions', error);
+  }
   // Alerts start once what the agents wrote while Kovan was away has been
   // read: that is on the badges already, not news (item 182).
-  void agentStatus.watch((id, state) => sessions.setStatus(id, state))
+  void agentStatus.watch((id, state) => sessions.setStatus(id, state), (id, conversation) => sessions.setConversation(id, conversation))
     .catch((error: unknown) => host.log.warn('could not watch agent status', error))
     .finally(() => agentAlerts.start());
   void openRequests.start().catch((error: unknown) => host.log.warn('could not watch for Open in Kovan requests', error));

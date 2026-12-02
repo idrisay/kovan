@@ -65,3 +65,4 @@ export * from './openRequest';
 export * from './people';
 export * from './mixpanel';
 export * from './kovanCommand';
+export * from './sessionManifest';

@@ -24,7 +24,7 @@ import { app, BrowserWindow, clipboard, ClipboardItem } from 'electron';
 import { latestDockMenu } from './dockMenu';
 import { existsSync, readdirSync } from 'node:fs';
 import * as os from 'node:os';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Agents } from './agents';
 import type { ActivityFeed } from './activityFeed';
@@ -760,6 +760,9 @@ export async function smokeUi(
   }
   if (process.env['KOVAN_SMOKE_ITEM172'] && mode === 'seeded') {
     return { item172: await driveItem172(win, process.env['KOVAN_SMOKE_ITEM172']) };
+  }
+  if (process.env['KOVAN_SMOKE_ITEM188'] && mode === 'seeded' && sessions) {
+    return { item188: await driveItem188(win, sessions, process.env['KOVAN_SMOKE_ITEM188'], process.env['KOVAN_PHASE'] ?? '1') };
   }
   if (process.env['KOVAN_SMOKE_ITEM181'] && mode === 'seeded') {
     return { item181: await driveItem181(win, process.env['KOVAN_SMOKE_ITEM181']) };
@@ -5154,6 +5157,131 @@ async function mixpanelFixtureTab(win: BrowserWindow): Promise<void> {
   await new Promise((r) => setTimeout(r, 2_500));
   win.webContents.send('kovan:snapshot', fixtureSnapshot(10));
   await until(win, `document.querySelector('.rail-item[data-view="mixpanel"]')`, 15_000);
+}
+
+/**
+ * Item 188: sessions come back after a restart. Two launches on one profile,
+ * with `<userData>/fakebin` on PATH (where a fake `claude-smoke188` goes):
+ *   KOVAN_PHASE=1  opens a terminal (renamed), a quick command, a Claude run
+ *                  on the fake runner whose hook reports a conversation and
+ *                  then a /clear, one session it closes and one whose folder
+ *                  it deletes; leaves them running in the terminal host.
+ *   (between)      kill that profile's terminal host: the restart.
+ *   KOVAN_PHASE=2  what came back, what the fake Claude was started with, and
+ *                  that the quick command didn't run again.
+ */
+async function driveItem188(win: BrowserWindow, sessions: Sessions, prefix: string, phase: string): Promise<Record<string, unknown>> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const userData = app.getPath('userData');
+  const repo = path.join(userData, 'repo188');
+  const doomed = path.join(userData, 'doomed188');
+  const marker = path.join(userData, 'quick188-ran.txt');
+  const argsFile = path.join(userData, 'claude-args.txt');
+  const idsFile = path.join(userData, 'item188.json');
+  const manifestFile = path.join(userData, 'sessions.json');
+  const CONV1 = '0a0a0a0a-1111-4222-8333-444444444444';
+  const CONV2 = '0b0b0b0b-5555-4666-8777-888888888888';
+  const manifest = async () => {
+    const text = await readFile(manifestFile, 'utf8').catch(() => '');
+    try {
+      return (JSON.parse(text) as { sessions: Record<string, unknown>[] }).sessions.map((s) => ({
+        id: s['id'], title: s['title'], cwd: s['cwd'], renamed: s['renamed'], commandId: s['commandId'], kind: s['kind'],
+        conversation: s['conversation'], recipe: s['recipe'] ? (s['recipe'] as { runnerId: string }).runnerId : undefined
+      }));
+    } catch { return text; }
+  };
+  win.show();
+  win.focus();
+
+  if (phase === '1') {
+    const bin = path.join(userData, 'fakebin');
+    await mkdir(bin, { recursive: true });
+    await writeFile(path.join(bin, 'claude-smoke188'), [
+      '#!/bin/sh',
+      `{ printf 'arg:%s\\n' "$@"; env | grep '^KOVAN_' | sort; } > '${argsFile}'`,
+      'echo "fake claude started: $*"',
+      'exec sleep 600', ''
+    ].join('\n'), { mode: 0o755 });
+    await read(win, `window.kovan.setSetting('runner.custom', [{ id: 'claude-smoke188', name: 'claude-smoke188', command: 'claude-smoke188',
+      leadingArgs: [], acceptsPrompt: true, promptFile: false, modelFlag: '--model', invocation: 'executable' }])`);
+    await mkdir(repo, { recursive: true });
+    await mkdir(doomed, { recursive: true });
+    const status = new AgentStatus(userData);
+    await status.forRunner({ id: 'claude', name: 'Claude Code', command: 'claude', leadingArgs: [], acceptsPrompt: true, promptFile: false, invocation: 'executable' } as Runner);
+    const hook = path.join(userData, 'bin', 'kovan-agent-status.sh');
+
+    const terminal = await sessions.open({ cwd: repo, title: 'repo188', runnerName: 'Shell', line: 'echo phase-one-terminal' });
+    sessions.rename(terminal.id, 'my terminal 188');
+    const quick = await sessions.open({ cwd: repo, title: 'count 188', runnerName: 'Shell', commandId: 'q188', line: `echo ran >> '${marker}'` });
+    // Claude's SessionStart hook: a conversation, then /clear starts another.
+    const say = (id: string, source: string) => `echo '{"session_id":"${id}","hook_event_name":"SessionStart","source":"${source}"}' | '${hook}' none claude`;
+    const agent = await sessions.open({
+      cwd: repo, title: 'implement · ACME-188', runnerName: 'claude-smoke188', kind: 'implement', subject: 'ACME-188', statusSource: 'claude',
+      recipe: { runnerId: 'claude-smoke188', model: 'opus', env: { KOVAN_REPORT: path.join(userData, 'run188', 'report.md') } },
+      line: `${say(CONV1, 'startup')}; sleep 1; ${say(CONV2, 'clear')}`
+    });
+    const closed = await sessions.open({ cwd: repo, title: 'closed 188', runnerName: 'Shell' });
+    const gone = await sessions.open({ cwd: doomed, title: 'doomed 188', runnerName: 'Shell' });
+    const conversationFile = path.join(userData, 'status', `${agent.id}.claude`);
+    for (let i = 0; i < 60; i++) {
+      if ((await readFile(conversationFile, 'utf8').catch(() => '')) === CONV2 && existsSync(marker)) break;
+      await pause(250);
+    }
+    await pause(500);
+    sessions.close(closed.id);
+    await rm(doomed, { recursive: true, force: true });
+    await pause(300);
+    await sessions.saved();
+    await writeFile(idsFile, JSON.stringify({ terminal: terminal.id, quick: quick.id, agent: agent.id, closed: closed.id, gone: gone.id }));
+    const report = {
+      hosted: sessions.list().map((s) => ({ title: s.title, hosted: s.hosted, running: s.running })),
+      conversationFile: await readFile(conversationFile, 'utf8').catch(() => null),
+      quickRan: (await readFile(marker, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).length,
+      manifest: await manifest()
+    };
+    // Off the host, not ended: the restart between the phases ends them.
+    sessions.detachAll();
+    return report;
+  }
+
+  const ids = JSON.parse(await readFile(idsFile, 'utf8')) as Record<string, string>;
+  for (let i = 0; i < 40 && !existsSync(argsFile); i++) await pause(250);
+  await pause(500);
+  const byId = (id: string) => sessions.list().find((s) => s.id === id);
+  const shown = (id: string) => {
+    const s = byId(id);
+    return s ? { title: s.title, cwd: s.cwd === repo ? 'repo188' : s.cwd, renamed: s.renamed, commandId: s.commandId, kind: s.kind,
+      running: s.running, hosted: s.hosted, reopened: Boolean(s.reopenedAt), status: s.status ?? null } : null;
+  };
+  const firstLine = (id: string) => sessions.buffer(id).data.split('\n')[0]?.replace(/\x1b\[[0-9;]*m/g, '').trim();
+  const args = (await readFile(argsFile, 'utf8').catch(() => '')).trim().split('\n');
+  const report = {
+    terminal: shown(ids['terminal']!),
+    quick: shown(ids['quick']!),
+    agent: shown(ids['agent']!),
+    closedCameBack: Boolean(byId(ids['closed']!)),
+    deletedFolderCameBack: Boolean(byId(ids['gone']!)),
+    notices: { terminal: firstLine(ids['terminal']!), agent: firstLine(ids['agent']!) },
+    quickRan: (await readFile(marker, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).length,
+    fakeClaude: {
+      args: args.filter((l) => l.startsWith('arg:')).map((l) => l.slice(4).replace(/^.*kovan-prompts\/settings-.*\.json$/, '<settings file>')),
+      env: args.filter((l) => /^KOVAN_(SESSION_ID|REPORT)=/.test(l)).map((l) => l.replace(userData, '<userData>'))
+    },
+    manifest: await manifest()
+  };
+  await until(win, `document.querySelector('.rail-item[data-view="sessions"]')`, 15_000);
+  await read(win, `document.querySelector('.rail-item[data-view="sessions"]').click()`);
+  await until(win, `document.querySelectorAll('.row.one-line').length >= 3`, 8_000);
+  await pause(800);
+  // The reopened terminal on screen, with its line at the top.
+  win.webContents.send('kovan:session-open', ids['terminal']);
+  await pause(2_000);
+  (report as Record<string, unknown>)['rows'] = await read(win, `[...document.querySelectorAll('.row.one-line')].map((r) => r.querySelector('.row-title')?.textContent ?? '')`);
+  win.webContents.invalidate();
+  await pause(300);
+  await writeFile(`${prefix}-reopened.png`, (await win.webContents.capturePage()).toPNG());
+  console.log(`shot: ${prefix}-reopened.png`);
+  return report;
 }
 
 /**
