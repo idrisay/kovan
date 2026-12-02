@@ -37,17 +37,19 @@ import {
   modEnv,
   promptReviewers,
   modGoal,
-  runPageUrl
+  runPageUrl,
+  modelFamily,
+  type SavedSession
 } from '@kovan/core';
 import { isAppFrame, resolveFrame } from '@kovan/core/node';
 import { AgentLimitsReader } from './agentLimits';
-import { AgentStatus } from './agentStatus';
+import { AgentStatus, type StatusSource } from './agentStatus';
 import { claudeModDir, claudeModOpenDir } from './claudeMod';
-import { RunStore, available, writeSettingsFile, type RunKind, type Runner } from '@kovan/agent';
+import { RunStore, available, resumingRunner, shellLine, typeableLine, writeSettingsFile, type AgentRun, type RunKind, type Runner } from '@kovan/agent';
 import { findClones, runTargets, type RunTarget } from '@kovan/git';
 import { HttpClient, JiraClient, SentryClient, type RawSentryFrame } from '@kovan/providers';
 import type { DesktopHost } from './host';
-import type { Sessions } from './sessions';
+import type { ReopenPlan, Sessions } from './sessions';
 import type { QuickModel } from './quick';
 import { TestEnvironments, type TestSelection } from './testEnvironments';
 
@@ -398,26 +400,16 @@ export class Agents {
     // from nothing. The prompts tell it to read this first.
     const ticketFile = await this.writeTicketFile(run.directory, subject);
 
+    // Verify always signs in somewhere; the other kinds only when the run
+    // sheet picked an environment to test on.
+    const test = request.kind === 'verify' || request.test ? request.test ?? {} : undefined;
     const env = {
       ...this.store.env(run, ticketFile),
-      // Verify always signs in somewhere; the other kinds only when the run
-      // sheet picked an environment to test on.
-      ...(request.kind === 'verify' || request.test ? await this.testEnvironments.env(request.test ?? {}) : {})
+      ...(test ? await this.testEnvironments.env(test) : {})
     };
 
-    // A Claude session records its plan limits for the run sheet (item 108),
-    // and every agent that can says Working / Input / Done (item 112).
     const base = withExtraDirs(this.runnerFor(runner, request.kind, request.model), extras.map((f) => f.path));
-    const status = await this.status.forRunner(base);
-    const limitSettings = await this.limits.claudeSettings(base);
-    const settings = limitSettings || status.claudeSettings ? { ...limitSettings, ...status.claudeSettings } : undefined;
-    // A file, not inline JSON: inline it made the typed line too long (item 141).
-    // Kovan's pane beside Claude (item 147): goal, plan, changes, checks, usage.
-    const extraArgs = [
-      ...(settings ? ['--settings', await writeSettingsFile(settings)] : []),
-      ...status.args,
-      ...modArgs(base.command, claudeModDir())
-    ];
+    const launched = await this.launch(base);
     const goalEnv = modArgs(base.command, claudeModDir()).length
       ? {
           ...modEnv(modGoal(subject)),
@@ -430,13 +422,22 @@ export class Agents {
         }
       : {};
     const result = await this.sessions.run({
-      runner: extraArgs.length ? { ...base, leadingArgs: [...base.leadingArgs, ...extraArgs] } : base,
+      runner: launched.runner,
       prompt,
       cwd,
       title: `${request.kind} · ${subjectId}`,
       run,
-      env: { ...env, ...status.env, ...goalEnv },
-      statusSource: status.source
+      env: { ...env, ...launched.env, ...goalEnv },
+      statusSource: launched.statusSource,
+      // How to start it again after a restart (item 188). The test
+      // environment by name only: its passwords stay in the Keychain.
+      recipe: {
+        runnerId: runner.id,
+        ...(base.model ? { model: base.model } : {}),
+        ...(extras.length ? { extraDirs: extras.map((f) => f.path) } : {}),
+        ...(test ? { test } : {}),
+        env: { ...this.store.env(run, ticketFile), ...goalEnv }
+      }
     });
 
     if ('error' in result) {
@@ -444,6 +445,76 @@ export class Agents {
     }
     this.host.log.info(`started ${request.kind} on ${subjectId} in ${cwd}${extras.length ? ` (+${extras.length} more)` : ''}`);
     return { ok: true, sessionId: result.id };
+  }
+
+  /**
+   * What a run's agent is started with besides its own arguments: the
+   * `--settings` file (plan limits, item 108; status hooks, item 112), the
+   * status arguments and environment, and Kovan's pane (item 147). Shared by
+   * a new run and a resumed one (item 188), so both start the agent the same.
+   */
+  private async launch(base: Runner): Promise<{ runner: Runner; env: Record<string, string>; statusSource?: StatusSource }> {
+    const status = await this.status.forRunner(base);
+    const limitSettings = await this.limits.claudeSettings(base);
+    const settings = limitSettings || status.claudeSettings ? { ...limitSettings, ...status.claudeSettings } : undefined;
+    // A file, not inline JSON: inline it made the typed line too long (item 141).
+    const extraArgs = [
+      ...(settings ? ['--settings', await writeSettingsFile(settings)] : []),
+      ...status.args,
+      ...modArgs(base.command, claudeModDir())
+    ];
+    return {
+      runner: extraArgs.length ? { ...base, leadingArgs: [...base.leadingArgs, ...extraArgs] } : base,
+      env: status.env,
+      ...(status.source ? { statusSource: status.source } : {})
+    };
+  }
+
+  /**
+   * How a Claude Code run comes back after a restart (item 188): the same
+   * runner, model, folders, settings and environment it was started with,
+   * plus `--resume <conversation>`, and no prompt. Undefined when it can't
+   * be (the runner is gone, it isn't Claude), and the session is then a shell
+   * in its folder. Opening Claude on a conversation costs nothing until you
+   * write to it, so this is not something expensive starting by itself.
+   */
+  async reopenPlan(saved: SavedSession): Promise<ReopenPlan | undefined> {
+    if (!saved.kind || !saved.conversation) return undefined;
+    // A session from before the list kept a recipe is found by its name.
+    const pick = (list: Runner[]) => saved.recipe
+      ? list.find((r) => r.id === saved.recipe!.runnerId)
+      : list.find((r) => r.name === saved.runnerName);
+    // The kept list can predate the agent (installed since it was saved):
+    // look again before giving up on its conversation.
+    let runner = pick(await this.runners());
+    if (!runner) {
+      const custom = this.host.config.get('runner.custom', []) as Runner[];
+      runner = pick(await this.findRunners(custom, JSON.stringify(custom)).catch(() => []));
+    }
+    if (!runner || modelFamily(runner.command) !== 'claude') return undefined;
+    const kind = saved.kind as RunKind;
+    const model = saved.recipe?.model;
+    const base = withExtraDirs(
+      model && runner.modelFlag ? { ...runner, model } : this.runnerFor(runner, kind),
+      saved.recipe?.extraDirs ?? []
+    );
+    const launched = await this.launch(base);
+    const resuming = resumingRunner(launched.runner, saved.conversation);
+    const full = resuming ? await shellLine(resuming) : undefined;
+    if (!full) return undefined;
+    const ticket = saved.runDirectory ? path.join(saved.runDirectory, 'ticket.md') : undefined;
+    const runEnv = saved.recipe?.env ?? (saved.runDirectory
+      ? this.store.env({ directory: saved.runDirectory } as AgentRun, ticket && existsSync(ticket) ? ticket : undefined)
+      : {});
+    return {
+      line: await typeableLine(full),
+      env: {
+        ...runEnv,
+        ...(saved.recipe?.test ? await this.testEnvironments.env(saved.recipe.test) : {}),
+        ...launched.env
+      },
+      ...(launched.statusSource ? { statusSource: launched.statusSource } : {})
+    };
   }
 
   private async writeTicketFile(directory: string, subject: Subject): Promise<string | undefined> {

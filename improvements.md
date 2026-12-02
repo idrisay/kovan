@@ -5,6 +5,29 @@ idea below is built, move it to **Done** with its item number and commit.
 
 ## Done
 
+### Item 188: Sessions come back after a restart (2026-12-02)
+
+The terminal host keeps sessions through a quit (item 114), but a reboot
+ended them for good. Kovan now keeps `sessions.json` in its data folder and,
+at launch, reopens whatever the host didn't give back: same id, folder and
+name. A Claude Code session reopens with `--resume <conversation>` (the id
+its hooks report, so `/clear` is followed) through the same runner, model,
+`--settings` and plugin, without its prompt; terminals, quick commands and
+other agents reopen as a shell in their folder, and nothing is run again.
+Closed sessions and missing folders stay gone. A dim first line says which.
+If the saved agent list predates the agent, it looks again before falling
+back to a shell.
+
+- **Checks:** `packages/core/test/sessionManifest.test.ts`,
+  `packages/agent/test/resume.test.ts`, `apps/desktop/test/sessionResume.test.ts`;
+  smoke `KOVAN_SMOKE_ITEM188` in two phases with only that profile's host
+  killed between them: passed 3 runs in a row on main.
+- **Sessions started by 0.3.0:** they have no recipe, so after a reboot a
+  Claude run is found by its runner's name with that kind's default model,
+  and gets a conversation id only once its hook fires again (next prompt or
+  tool use).
+- **Not tried with the real `claude`:** only the command line is tested.
+
 ### Item 189: The empty detail pane is a hive (2026-12-02)
 
 The pane with nothing open said one grey line. It now shows a bee on three

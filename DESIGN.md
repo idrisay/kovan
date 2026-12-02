@@ -488,6 +488,27 @@ as before, and quitting asks first again for those. A smoke run exits
 through `app.exit`, which skips `will-quit`, so `index.ts` calls `disposeAll()`
 first.
 
+**Sessions come back after a restart (item 188).** A restart ends the host,
+so `Sessions` also keeps `userData/sessions.json` (`@kovan/core`'s
+`sessionManifest.ts`): every open session's id, folder, name, shell, run and,
+for an agent run, its recipe (runner id, model, extra folders, the test
+environment by id, and the non-secret env; never a password, which is read
+from the Keychain again). Only `close()` takes a session off; a quit,
+`detachAll()` or `disposeAll()` leave the list alone, and it isn't written
+at start until `reopen()` has run. Claude's hook also writes the
+conversation id to `status/<id>.claude` (SessionStart, so `/clear` counts;
+the latest wins; the state watcher skips dotted names). At start, after
+`restore()`, `reopen()` starts what no host gave back, in a folder that still
+exists, with the same id: a Claude Code run through `Agents.reopenPlan`, the
+same command line as its start (`--settings`, `--plugin-dir`, model, env)
+plus `--resume <id>` and no prompt; everything else (a plain terminal, a
+quick command, another agent, a Claude run with no conversation) as a shell
+in its folder. Nothing that ran is started again, and opening a conversation
+costs nothing until you write to it (rule 1). The terminal opens with one dim
+line saying it was reopened, its status is empty until the agent reports,
+and `reopenedAt` is set. The conversation id is a word on a typed line, so it
+must be a UUID (`isConversationId`), not only quoted.
+
 **Agent status (item 112).** Agents Kovan starts report Working / Input /
 Done themselves (`main/agentStatus.ts`), and Kovan never guesses it from
 output:

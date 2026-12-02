@@ -378,6 +378,19 @@ export async function shellLine(
 }
 
 /**
+ * A Claude Code runner set to go back to one conversation (item 188):
+ * `--resume <id>` after everything it was started with, and no prompt, so
+ * what started the conversation is not sent again. `undefined` for an id
+ * that isn't a UUID: it is a word on a typed line, so it is checked, not only
+ * quoted.
+ */
+export function resumingRunner(runner: Runner, conversationId: string): Runner | undefined {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) return undefined;
+  if (runner.invocation === 'loginShell') return undefined;
+  return { ...runner, leadingArgs: [...runner.leadingArgs, '--resume', conversationId], acceptsPrompt: false };
+}
+
+/**
  * Every runner that can actually be started, in the order to offer them.
  *
  * Discovered agents are included without being added in settings first. Making

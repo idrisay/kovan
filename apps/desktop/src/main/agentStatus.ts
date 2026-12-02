@@ -23,7 +23,7 @@ import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises
 import { existsSync, readFileSync, watch, type FSWatcher } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { modelFamily } from '@kovan/core';
+import { isConversationId, modelFamily } from '@kovan/core';
 import type { Runner } from '@kovan/agent';
 
 export type AgentState = 'working' | 'input' | 'done';
@@ -34,12 +34,27 @@ const STATES = new Set<AgentState>(['working', 'input', 'done']);
 const HOOK = `#!/bin/sh
 # Kovan's agent-status hook (item 112). Writes one word for the session Kovan
 # started this agent in; does nothing anywhere else.
-#   $1  working | input | done     $2  claude | codex
+#   $1  working | input | done | none     $2  claude | codex
 #   codex: $3 your own notify command, base64 (may be empty), $4 Codex's JSON
+# Claude also leaves its conversation id in <session>.claude (item 188), the
+# latest one (after /clear too), so the session can be resumed after a
+# restart; "none" does only that. Shell builtins only: no jq, no sed.
 state=$1
 case "$2" in
   claude)
     payload=$(cat)
+    case "$payload" in *'"session_id"'*)
+      sid=\${payload#*'"session_id"'}; sid=\${sid#*'"'}; sid=\${sid%%'"'*}
+      case "$sid" in ''|*[!0-9A-Fa-f-]*) ;; *)
+        if [ -n "$KOVAN_STATUS_DIR" ] && [ -n "$KOVAN_SESSION_ID" ]; then
+          conv="$KOVAN_STATUS_DIR/$KOVAN_SESSION_ID.claude"
+          old=
+          [ -f "$conv" ] && IFS= read -r old 2>/dev/null < "$conv"
+          [ "$old" = "$sid" ] || { printf '%s' "$sid" > "$conv.$$" 2>/dev/null && mv -f "$conv.$$" "$conv"; }
+        fi ;;
+      esac ;;
+    esac
+    [ "$state" = none ] && exit 0
     if [ "$state" = input ]; then
       # "Waiting for your input" after a finished turn is still Done; only a
       # permission prompt or a question is Input.
@@ -136,13 +151,15 @@ export class AgentStatus {
       await mkdir(this.dir, { recursive: true });
       if (family === 'claude') {
         await this.writeHook();
-        const run = (state: AgentState) => [{ type: 'command', command: `${shellQuote(this.hook)} ${state} claude` }];
+        const run = (state: AgentState | 'none') => [{ type: 'command', command: `${shellQuote(this.hook)} ${state} claude` }];
         return {
           source: 'claude',
           args: [],
           env: {},
           claudeSettings: {
             hooks: {
+              // Only the conversation id (item 188): on start, resume and /clear.
+              SessionStart: [{ hooks: run('none') }],
               UserPromptSubmit: [{ hooks: run('working') }],
               PreToolUse: [{ matcher: '*', hooks: run('working') }],
               PostToolUse: [{ matcher: '*', hooks: run('working') }],
@@ -171,15 +188,39 @@ export class AgentStatus {
     }
   }
 
+  /**
+   * Brings the hook up to date at launch, so agents started by an older Kovan
+   * and still running pick up what this one's hook does (their settings name
+   * the same file) — such as keeping their conversation id (item 188).
+   */
+  async refreshHook(): Promise<void> {
+    if (!existsSync(this.hook)) return;
+    await this.writeHook();
+  }
+
   private async writeHook(): Promise<void> {
     await writeFile(this.hook, HOOK, 'utf8');
     await chmod(this.hook, 0o755);
   }
 
-  /** Every state already written, then each one as it changes. */
-  async watch(onState: (sessionId: string, state: AgentState) => void): Promise<void> {
+  /**
+   * Every state already written, then each one as it changes; and Claude's
+   * conversation ids (`<session>.claude`, item 188) the same way. Nothing
+   * else in the folder is a state: those files, and the hook's half-written
+   * `<file>.<pid>`, have a dot, which a session id never has.
+   */
+  async watch(
+    onState: (sessionId: string, state: AgentState) => void,
+    onConversation?: (sessionId: string, conversationId: string) => void
+  ): Promise<void> {
     await mkdir(this.dir, { recursive: true });
     const read = async (name: string) => {
+      const conversation = /^([\w-]+)\.claude$/.exec(name);
+      if (conversation) {
+        const id = await this.conversation(conversation[1]!);
+        if (id) onConversation?.(conversation[1]!, id);
+        return;
+      }
       if (!/^[\w-]+$/.test(name)) return;
       const word = (await readFile(path.join(this.dir, name), 'utf8').catch(() => '')).trim();
       if (STATES.has(word as AgentState)) onState(name, word as AgentState);
@@ -188,9 +229,18 @@ export class AgentStatus {
     this.watcher = watch(this.dir, (_event, name) => { if (name) void read(String(name)); });
   }
 
-  /** A closed session's file goes with it. */
+  /** The latest Claude conversation id a session's hook wrote (item 188), if it is one. */
+  async conversation(sessionId: string): Promise<string | undefined> {
+    if (!/^[\w-]+$/.test(sessionId)) return undefined;
+    const text = (await readFile(path.join(this.dir, `${sessionId}.claude`), 'utf8').catch(() => '')).trim();
+    return isConversationId(text) ? text : undefined;
+  }
+
+  /** A closed session's files go with it. */
   forget(sessionId: string): void {
-    if (/^[\w-]+$/.test(sessionId)) void rm(path.join(this.dir, sessionId), { force: true });
+    if (!/^[\w-]+$/.test(sessionId)) return;
+    void rm(path.join(this.dir, sessionId), { force: true });
+    void rm(path.join(this.dir, `${sessionId}.claude`), { force: true });
   }
 
   dispose(): void {

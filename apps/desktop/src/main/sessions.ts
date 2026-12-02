@@ -22,6 +22,8 @@
 
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import {
   loginShell,
   shellEnvironment,
@@ -32,7 +34,18 @@ import {
   type RunKind
 } from '@kovan/agent';
 import { EventEmitter } from '@kovan/host';
-import { usefulTerminalTitle } from '@kovan/core';
+import {
+  isConversationId,
+  manifestText,
+  parseManifest,
+  reopenAs,
+  reopenNotice,
+  savedSession,
+  sessionsToReopen,
+  usefulTerminalTitle,
+  type SavedSession,
+  type SessionRecipe
+} from '@kovan/core';
 import { scanForBell, scanForTitles } from './bell';
 import type { AgentState, StatusSource } from './agentStatus';
 import { localPty, type Pty, type PtyHosts } from './ptyClient';
@@ -84,6 +97,15 @@ export interface SessionInfo {
   statusSource?: StatusSource;
   /** Whether it lives in the terminal host and outlives Kovan (item 114). */
   hosted?: boolean;
+  /** Started again from the saved list after its host was gone, epoch ms (item 188). */
+  reopenedAt?: number;
+}
+
+/** How a saved session is started again (item 188): what to type, and with what. */
+export interface ReopenPlan {
+  line?: string;
+  env?: Record<string, string>;
+  statusSource?: StatusSource;
 }
 
 interface Session extends SessionInfo {
@@ -105,6 +127,10 @@ interface Session extends SessionInfo {
    * host, which doesn't keep it.
    */
   size?: { cols: number; rows: number };
+  /** How an agent run was started, to resume it after a restart (item 188). */
+  recipe?: SessionRecipe;
+  /** Claude Code's latest conversation id, from its hook (item 188). */
+  conversation?: string;
 }
 
 /** What a window needs to redraw a session it wasn't showing: the output, and the grid it was drawn on. */
@@ -141,8 +167,18 @@ export class Sessions {
       hosts?: PtyHosts;
       /** Where agents write their status (item 112), handed to every session. */
       statusDir?: string;
+      /**
+       * Where the open sessions are listed, to start them again after the
+       * Mac restarts (item 188). Written on every change once `reopen()` has
+       * run; never before, or the list would lose what it is about to reopen.
+       */
+      manifest?: string;
     } = {}
   ) {}
+
+  /** Whether the manifest follows the list: from `reopen()` until Kovan goes. */
+  private saving = false;
+  private writing: Promise<void> = Promise.resolve();
 
   list(): SessionInfo[] {
     return [...this.sessions.values()]
@@ -155,8 +191,98 @@ export class Sessions {
    * Only on a real change — never per chunk of output.
    */
   private publish(): void {
-    for (const session of this.sessions.values()) session.pty.describe(strip(session));
+    for (const session of this.sessions.values()) session.pty.describe(describe(session));
     this.changed.fire(this.list());
+    this.save();
+  }
+
+  /**
+   * Writes the open sessions to the manifest (item 188): every session in
+   * the list, finished or not, since only closing one takes it off. One write
+   * at a time, each through a temporary file, so a restart mid-write leaves
+   * the last whole list.
+   */
+  private save(): void {
+    const file = this.options.manifest;
+    if (!file || !this.saving) return;
+    const text = manifestText([...this.sessions.values()]
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .map((s) => savedSession(s, { recipe: s.recipe, conversation: s.conversation })));
+    this.writing = this.writing.then(async () => {
+      const temp = `${file}.${process.pid}`;
+      await writeFile(temp, text, { encoding: 'utf8', mode: 0o600 });
+      await rename(temp, file);
+    }).catch(() => undefined);
+  }
+
+  /** The manifest's last write, done — for the smoke and tests. */
+  saved(): Promise<void> {
+    return this.writing;
+  }
+
+  /** Claude's conversation id moved on (item 188): a new conversation, or /clear. */
+  setConversation(id: string, conversation: string): void {
+    const session = this.sessions.get(id);
+    if (!session || session.conversation === conversation) return;
+    session.conversation = conversation;
+    session.pty.describe(describe(session));
+    this.save();
+  }
+
+  /**
+   * Starts again the sessions the manifest lists that no terminal host gave
+   * back (item 188): after a restart, or a host that crashed. Each keeps its
+   * id, folder, name and run; `plan` says what to type in it, which is only
+   * ever a Claude conversation to resume. Without a plan it is a shell in its
+   * folder: nothing that ran there is started again on its own. Call after
+   * `restore()`; the manifest is only written from here on.
+   */
+  async reopen(plan: (saved: SavedSession) => Promise<ReopenPlan | undefined>): Promise<number> {
+    let reopened = 0;
+    try {
+      const file = this.options.manifest;
+      const text = file ? await readFile(file, 'utf8').catch(() => '') : '';
+      const due = sessionsToReopen(parseManifest(text), new Set(this.sessions.keys()), isFolder);
+      for (const listed of due) {
+        // The hook's file over the list's copy: the agent can move on (/clear)
+        // while Kovan isn't running to note it.
+        const latest = this.options.statusDir
+          ? (await readFile(path.join(this.options.statusDir, `${listed.id}.claude`), 'utf8').catch(() => '')).trim()
+          : '';
+        const saved = isConversationId(latest) ? { ...listed, conversation: latest } : listed;
+        const how = reopenAs(saved) === 'conversation' ? await plan(saved).catch(() => undefined) : undefined;
+        const resumed = Boolean(how?.line);
+        // What the agent said before the restart is not what it is doing now.
+        if (this.options.statusDir) await rm(path.join(this.options.statusDir, saved.id), { force: true }).catch(() => undefined);
+        await this.open({
+          id: saved.id,
+          cwd: saved.cwd,
+          title: saved.title,
+          runnerName: saved.runnerName,
+          kind: saved.kind as RunKind | undefined,
+          subject: saved.subject,
+          pull: saved.pull,
+          runDirectory: saved.runDirectory,
+          commandId: saved.commandId,
+          renamed: saved.renamed,
+          shell: saved.shell,
+          startedAt: saved.startedAt || undefined,
+          line: resumed ? how?.line : undefined,
+          env: resumed ? how?.env : undefined,
+          // Unset until the agent says something: it is waiting, not working.
+          statusSource: resumed ? how?.statusSource : undefined,
+          quietStatus: true,
+          recipe: saved.recipe,
+          conversation: saved.conversation,
+          notice: reopenNotice(resumed ? 'conversation' : 'shell')
+        });
+        reopened++;
+      }
+    } finally {
+      this.saving = true;
+      this.save();
+    }
+    return reopened;
   }
 
   /** Each session's shell process id — what token usage walks down from to find its agents. */
@@ -178,10 +304,12 @@ export class Sessions {
   async restore(): Promise<number> {
     const restored = await this.options.hosts?.restore() ?? [];
     for (const r of restored) {
-      const meta = r.meta as Partial<SessionInfo> | undefined;
-      if (!meta?.id || this.sessions.has(meta.id)) continue;
+      const { recipe, conversation, ...meta } = (r.meta ?? {}) as Partial<SessionInfo> & { recipe?: SessionRecipe; conversation?: string };
+      if (!meta.id || this.sessions.has(meta.id)) continue;
       const session: Session = {
         ...(meta as SessionInfo),
+        ...(recipe ? { recipe } : {}),
+        ...(conversation ? { conversation } : {}),
         running: r.running,
         exitCode: r.exitCode,
         hosted: true,
@@ -218,8 +346,19 @@ export class Sessions {
     statusSource?: StatusSource;
     /** A plain terminal's shell, from the menu's switch (item 126); the login shell otherwise. */
     shell?: string;
+    /** How an agent run was started, kept to resume it after a restart (item 188). */
+    recipe?: SessionRecipe;
+    /** The rest are for a session reopened from the manifest (item 188). */
+    id?: string;
+    renamed?: boolean;
+    startedAt?: number;
+    conversation?: string;
+    /** No status until the agent reports one. */
+    quietStatus?: boolean;
+    /** A line shown at the top of the terminal, before the shell's own output. */
+    notice?: string;
   }): Promise<SessionInfo> {
-    const id = randomUUID();
+    const id = options.id ?? randomUUID();
     // The environment a login shell produces, not the four-entry PATH a GUI
     // launch inherits. Without this the agent cannot find its own tools.
     const base = await shellEnvironment.environment();
@@ -233,10 +372,13 @@ export class Sessions {
       subject: options.subject,
       pull: options.pull,
       runDirectory: options.runDirectory,
-      ...(options.commandId ? { commandId: options.commandId, renamed: true } : {}),
+      ...(options.commandId ? { commandId: options.commandId } : {}),
+      ...(options.commandId || options.renamed ? { renamed: true } : {}),
       ...(options.shell && options.shell !== loginShell() ? { shell: options.shell } : {}),
-      ...(options.statusSource ? { statusSource: options.statusSource, status: 'working' as const, statusAt: Date.now() } : {}),
-      startedAt: Date.now(),
+      ...(options.statusSource ? { statusSource: options.statusSource } : {}),
+      ...(options.statusSource && !options.quietStatus ? { status: 'working' as const, statusAt: Date.now() } : {}),
+      ...(options.notice ? { reopenedAt: Date.now() } : {}),
+      startedAt: options.startedAt ?? Date.now(),
       running: true,
       attention: false
     };
@@ -266,15 +408,18 @@ export class Sessions {
         KOVAN_SESSION_ID: id,
         ...(this.options.statusDir ? { KOVAN_STATUS_DIR: this.options.statusDir } : {})
       },
-      meta: info
+      meta: { ...info, ...(options.recipe ? { recipe: options.recipe } : {}), ...(options.conversation ? { conversation: options.conversation } : {}) }
     };
     const pty = this.options.hosts ? await this.options.hosts.spawn(spawn) : localPty(spawn);
 
     const session: Session = {
-      ...info, hosted: pty.hosted, pty, inOsc: false, buffer: '', size: { cols: spawn.cols, rows: spawn.rows }
+      ...info, hosted: pty.hosted, pty, inOsc: false, buffer: options.notice ?? '', size: { cols: spawn.cols, rows: spawn.rows },
+      ...(options.recipe ? { recipe: options.recipe } : {}),
+      ...(options.conversation ? { conversation: options.conversation } : {})
     };
     this.sessions.set(id, session);
     this.attach(session);
+    if (options.notice) this.output.fire({ id, data: options.notice });
 
     if (options.line) {
       // Waits for the shell's own startup output to go quiet, rather than a
@@ -369,6 +514,7 @@ export class Sessions {
     run: AgentRun;
     env: Record<string, string>;
     statusSource?: StatusSource;
+    recipe?: SessionRecipe;
   }): Promise<SessionInfo | { error: string }> {
     const full =
       options.runner.invocation === 'loginShell'
@@ -395,7 +541,8 @@ export class Sessions {
       subject: options.run.subject,
       pull: options.run.pull || undefined,
       runDirectory: options.run.directory,
-      statusSource: options.statusSource
+      statusSource: options.statusSource,
+      recipe: options.recipe
     });
   }
 
@@ -492,8 +639,12 @@ export class Sessions {
     this.publish();
   }
 
-  /** Ends every session — for tests, and a Kovan with no terminal host. */
+  /**
+   * Ends every session — for tests, and a smoke run. Kovan is ending them,
+   * not you, so the manifest keeps them (item 188).
+   */
   disposeAll(): void {
+    this.saving = false;
     for (const id of [...this.sessions.keys()]) {
       this.close(id);
     }
@@ -507,6 +658,8 @@ export class Sessions {
    * (no host could be started) end with it.
    */
   detachAll(): void {
+    // A restart ends the agents after this: the list stays as it was (item 188).
+    this.saving = false;
     for (const session of this.sessions.values()) {
       if (!session.hosted) try { session.pty.kill(); } catch { /* gone */ }
     }
@@ -517,13 +670,24 @@ export class Sessions {
 }
 
 function strip(session: Session): SessionInfo {
-  const { pty, buffer, inOsc, titleCarry, size, ...info } = session;
+  const { pty, buffer, inOsc, titleCarry, size, recipe, conversation, ...info } = session;
+  void recipe;
+  void conversation;
   void pty;
   void buffer;
   void size;
   void inOsc;
   void titleCarry;
   return info;
+}
+
+/** What the terminal host keeps for a restarted Kovan: the list's fields, and how to resume (item 188). */
+function describe(session: Session): unknown {
+  return { ...strip(session), ...(session.recipe ? { recipe: session.recipe } : {}), ...(session.conversation ? { conversation: session.conversation } : {}) };
+}
+
+function isFolder(dir: string): boolean {
+  try { return statSync(dir).isDirectory(); } catch { return false; }
 }
 
 /**
