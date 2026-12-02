@@ -603,6 +603,19 @@ ticks, naming each folder. Its Agent list answers from the last one found
 (kept as `runner.found`) and looks again behind it, at most once a minute:
 finding agents asks a login shell and took seconds.
 
+**Request review from (item 185).** A run that opens a pull request
+(implementing a ticket, fixing a Sentry error) shows the pull request
+reviewers from Shared values as toggles (`ReviewerPicker` in `RunSheet.tsx`,
+`.run-reviewers`), beside the environment picker in `.run-options`. Each wraps
+under the other when the sheet is narrow. What's ticked travels as
+`Subject.pullRequestReviewers` and fills `${prReviewers}`. Absent, every
+configured reviewer is asked, as before. The pick is kept per set of
+repositories the run spans (`kovan.run-choices` → `reviewers`, core
+`rememberReviewers`/`recallReviewers`), the moment it's made. A set with no
+pick yet starts from its start repository's pick, else from everyone. A chip
+shows the name after the login (`gidyb — Gidy` → Gidy), and the whole entry is
+its tooltip.
+
 ⌘F focuses the sidebar filter (except inside the code editor). ⌘P opens
 go-to-file (`QuickOpen.tsx`, item 100) from anywhere: recent files first
 (`rememberFile` records every file opened, however), fuzzy matching over the

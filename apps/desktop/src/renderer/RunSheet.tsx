@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DictateButton } from './Dictation';
 import { useMenuDismiss } from './menuDismiss';
 import {
-  folderMemoryFrom, formatAge, modelFamily, recallFolders, rememberFolders, ticketKeyInTitle, type FolderMemory, type ModelFamily
+  folderMemoryFrom, formatAge, modelFamily, recallFolders, recallReviewers, rememberFolders, rememberReviewers, reviewerMemoryFrom,
+  ticketKeyInTitle, type FolderMemory, type ModelFamily, type ReviewerMemory
 } from '@kovan/core';
 import type { TicketPull } from '@kovan/providers';
 import type {
@@ -24,17 +25,18 @@ const LAST_MODEL_KEY = 'runner.lastModel';
  */
 const CHOICES_KEY = 'kovan.run-choices';
 
-interface RunChoices { agent: Partial<Record<RunKind, string>>; folders: FolderMemory }
+/** …and the pull request reviewers ticked, per set of repositories (item 185). */
+interface RunChoices { agent: Partial<Record<RunKind, string>>; folders: FolderMemory; reviewers: ReviewerMemory }
 
 function readChoices(): RunChoices {
   try {
-    const raw = JSON.parse(localStorage.getItem(CHOICES_KEY) ?? '{}') as { agent?: unknown; folders?: unknown };
+    const raw = JSON.parse(localStorage.getItem(CHOICES_KEY) ?? '{}') as { agent?: unknown; folders?: unknown; reviewers?: unknown };
     const agent = raw.agent && typeof raw.agent === 'object'
       ? Object.fromEntries(Object.entries(raw.agent as Record<string, unknown>).filter(([, v]) => typeof v === 'string'))
       : {};
-    return { agent, folders: folderMemoryFrom(raw.folders) };
+    return { agent, folders: folderMemoryFrom(raw.folders), reviewers: reviewerMemoryFrom(raw.reviewers) };
   } catch {
-    return { agent: {}, folders: { bySubject: {} } };
+    return { agent: {}, folders: { bySubject: {} }, reviewers: {} };
   }
 }
 
@@ -145,7 +147,18 @@ export function RunSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pickedKey, siblings]);
 
-  const subject = { pull, issue, sentry, ...(together ? { together } : {}) };
+  // Item 185: which of the shared pull request reviewers this run requests.
+  // Only a run that opens a pull request asks for them: implementing a ticket
+  // or fixing a Sentry error. Undefined until the shared values are read, so
+  // the first prompt is never built from an empty pick by mistake.
+  const asksReviewers = kind === 'implement';
+  const [configuredReviewers, setConfiguredReviewers] = useState<string[]>();
+  const [prReviewers, setPrReviewers] = useState<string[]>();
+  const prReviewersKey = prReviewers?.join('\n');
+  const subject = {
+    pull, issue, sentry, ...(together ? { together } : {}),
+    ...(asksReviewers && prReviewers ? { pullRequestReviewers: prReviewers } : {})
+  };
   const subjectId = sentry ? sentry.issue.shortId : issue ? issue.key : pull ? `${pull.repo}#${pull.number}` : '';
   const runner = runners.find((r) => r.id === runnerId);
   // Read once when the sheet opens: files the agents wrote, no requests (item 108).
@@ -225,9 +238,10 @@ export function RunSheet({
       setStale(false);
     });
     // `subject` is rebuilt every render; the sheet is keyed by kind and subject,
-    // and by which pull requests are reviewed together (item 171).
+    // by which pull requests are reviewed together (item 171), and by the
+    // reviewers ticked (item 185).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, subjectId, together]);
+  }, [kind, subjectId, together, prReviewersKey]);
 
   // Ticking or unticking a pull request rewrites the prompt, unless you have
   // edited it: then the note offers to rebuild, as an environment change does.
@@ -239,6 +253,46 @@ export function RunSheet({
     else rebuild(test);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [together]);
+
+  // The shared reviewers, read when the sheet opens and again when Settings ›
+  // Prompts saves them (item 185).
+  useEffect(() => {
+    if (!asksReviewers) return undefined;
+    const load = () => void window.kovan.settings().then((settings) => {
+      const shared = settings['prompt.conventions'] as { pullRequestReviewers?: unknown } | undefined;
+      const list = Array.isArray(shared?.pullRequestReviewers) ? shared.pullRequestReviewers.filter((n): n is string => typeof n === 'string') : [];
+      setConfiguredReviewers(list);
+    });
+    load();
+    window.addEventListener(PROMPTS_CHANGED, load);
+    return () => window.removeEventListener(PROMPTS_CHANGED, load);
+  }, [asksReviewers]);
+
+  // The repositories this run spans, start first: what the pick is kept by.
+  const repoOf = (p: string) => targets.find((t) => t.path === p)?.label ?? p.split('/').pop() ?? p;
+  const runRepos = cwd ? [cwd, ...extraCwds].map(repoOf) : [];
+  const runReposKey = runRepos.join('\n');
+  const configuredKey = configuredReviewers?.join('\n');
+  // A different set of repositories brings back its own pick; a pick you
+  // make is kept for the set on screen the moment you make it.
+  useEffect(() => {
+    if (!configuredReviewers) return;
+    setPrReviewers(recallReviewers(readChoices().reviewers, runRepos, configuredReviewers));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runReposKey, configuredKey]);
+  const pickReviewers = (names: string[]) => {
+    setPrReviewers(names);
+    if (runRepos.length) writeChoices((c) => ({ ...c, reviewers: rememberReviewers(c.reviewers, runRepos, names) }));
+  };
+
+  // Ticking a reviewer rewrites the prompt the same way, unless you edited it.
+  // Before the first build there is nothing to rewrite: it reads the pick.
+  useEffect(() => {
+    if (prReviewers === undefined || firstBuild.current) return;
+    if (edited) setStale(true);
+    else rebuild(test);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prReviewersKey]);
 
   // A prompt or the shared values saved in Settings › Prompts (item 181),
   // opened from the link above the prompt: rebuilt the same way.
@@ -306,6 +360,7 @@ export function RunSheet({
         void window.kovan.setSetting(LAST_MODEL_KEY, { ...remembered, [runnerId]: model });
         // What a run actually used is what next time starts from (item 94).
         writeChoices((c) => ({
+          ...c,
           agent: { ...c.agent, [kind]: runnerId },
           folders: rememberFolders(c.folders, subjectId, isTicket, { cwd, extras: extraCwds })
         }));
@@ -428,7 +483,16 @@ export function RunSheet({
           </p>
         )}
 
-        <TestEnvironmentPicker kind={kind} onChange={onTestChange} />
+        {/* Side by side when both show (item 185): the environment row left
+            most of its width empty. Each wraps under the other when narrow. */}
+        <div className="run-options">
+          <TestEnvironmentPicker kind={kind} onChange={onTestChange} />
+          {asksReviewers && configuredReviewers && (
+            <ReviewerPicker
+              configured={configuredReviewers} picked={prReviewers ?? []} repos={runRepos} onChange={pickReviewers}
+            />
+          )}
+        </div>
 
         {/* htmlFor, so the mic button inside isn't what the label activates. */}
         <label className="prompt-label" htmlFor="run-prompt">
@@ -505,6 +569,68 @@ function reviewState(t: TicketPull): string {
 function reviewTone(t: TicketPull): string {
   if (!t.yourReview) return 'waiting';
   return t.changedSinceYourReview ? 'changed' : '';
+}
+
+/** `gidyb — Gidy` → `Gidy`: the shared values pair a login with a name. */
+function reviewerName(entry: string): string {
+  const parts = entry.split(/\s+[—–-]\s+/);
+  return (parts.length > 1 ? parts.slice(1).join(' ') : entry).trim() || entry;
+}
+
+/**
+ * Request review from (item 185): the pull request reviewers from Settings ›
+ * Prompts › Shared values, each a toggle. What's ticked fills `${prReviewers}`
+ * and is kept for the repositories the run spans.
+ */
+function ReviewerPicker({ configured, picked, repos, onChange }: {
+  configured: string[];
+  picked: string[];
+  repos: string[];
+  onChange: (names: string[]) => void;
+}) {
+  const edit = (label: string) => (
+    <button type="button" className="link" title="Settings › Prompts › Shared values" onClick={() => openSettings('prompts:implement')}>
+      {label}
+    </button>
+  );
+  if (configured.length === 0) {
+    return (
+      <div className="run-reviewers">
+        <span className="run-test-env-label">Request review from</span>
+        <span className="quiet small">No reviewers set up. {edit('Add them')}</span>
+      </div>
+    );
+  }
+  const all = picked.length === configured.length;
+  const shortRepos = repos.map((r) => r.split('/').pop() ?? r);
+  return (
+    <div className="run-reviewers">
+      <div className="run-reviewers-head">
+        <span className="run-test-env-label">Request review from</span>
+        <div className="theme-picker env-picker reviewer-chips" role="group" aria-label="Pull request reviewers">
+          {configured.map((entry) => {
+            const on = picked.includes(entry);
+            return (
+              <button
+                key={entry} type="button" aria-pressed={on} className={on ? 'active' : ''} title={entry}
+                onClick={() => onChange(on ? picked.filter((n) => n !== entry) : configured.filter((n) => n === entry || picked.includes(n)))}
+              >
+                {reviewerName(entry)}
+              </button>
+            );
+          })}
+        </div>
+        {configured.length > 1 && (
+          <button type="button" className="link" onClick={() => onChange(all ? [] : [...configured])}>{all ? 'None' : 'All'}</button>
+        )}
+      </div>
+      <span className="model-field-note">
+        {picked.length === 0 ? 'Nobody requested' : `${picked.length} of ${configured.length}`}
+        {shortRepos.length > 0 && ` · kept for ${shortRepos.join(' + ')}`}
+        {' · '}{edit('Edit list')}
+      </span>
+    </div>
+  );
 }
 
 const OTHER = '__other__';

@@ -117,6 +117,8 @@ export interface Subject {
    * reviewed with `pull`, and merged ones read for context. Only on a review.
    */
   together?: { key: string; pulls: GroupReviewPull[]; context: PullSummary[] };
+  /** Who the pull request asks to review it, ticked in the run sheet (item 185). Absent, all of them. */
+  pullRequestReviewers?: string[];
 }
 
 export interface KovanApi {

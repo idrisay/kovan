@@ -5,6 +5,30 @@ idea below is built, move it to **Done** with its item number and commit.
 
 ## Done
 
+### Item 185: Choose pull request reviewers per run, kept per repository (2026-12-02)
+
+On `main`. The run sheet's environment row left most of
+its width empty, and the pull request reviewers in Shared values were all
+asked on every pull request, whichever repository it was in.
+
+- **Request review from** sits beside "Test in a browser on" when a run opens
+  a pull request (implementing a ticket, fixing a Sentry error). Each
+  reviewer from Settings › Prompts › Shared values is a toggle, with All or
+  None. The note says how many are picked, which repositories the pick is
+  kept for, and links to Edit list.
+- **The prompt follows the pick.** Toggling rewrites `${prReviewers}`, unless
+  you've edited the prompt; then it offers Rebuild prompt, as an environment
+  change does. With nobody ticked, the clause leaves the prompt.
+- **Kept per set of repositories.** backend + frontend can request four
+  people and infra one. A set never picked starts from its start repository's
+  own pick, else everyone (the old behaviour). Names removed from Shared
+  values drop out of the pick.
+- With no reviewers set up, the row says so and links to add them.
+- Core `rememberReviewers` / `recallReviewers` with unit tests. Smoke item 185
+  covers the first pick, untick, reopen, All/None and two repository sets.
+  Item 181 still passes.
+- **Not checked:** a real run requesting reviewers on GitHub.
+
 ### Item 182: Tell me when an agent needs me or finishes (2026-11-24)
 
 Commit [`de58ec3`](https://github.com/idrisay/kovan/commit/de58ec3) on `linux`. Taken from a
@@ -133,10 +157,17 @@ Commit [`55f9aad`](https://github.com/idrisay/kovan/commit/55f9aad) on `linux`.
 - **Show what changed in the built-in prompt**, not just that it changed.
   Keeping the built-in text itself next to an override, not only its
   fingerprint, would allow a side-by-side comparison.
-- **Per-repository shared values.** The base branch and pull request
-  reviewers are global, but `develop` with four reviewers fits one
-  repository, not every one. They could be keyed by repository, with the
-  global values as the default.
+- **Per-repository shared values.** The base branch is still global, but
+  `develop` fits one repository, not every one. It could be keyed by
+  repository, with the global value as the default. Which reviewers are asked
+  is already chosen per repository set in the run sheet (item 185), but the
+  list to choose from is still one list for everyone.
+- **Reviewers in the run sheet for other kinds.** Item 185 shows the picker
+  only when a run opens a pull request. A custom Unblock prompt that uses
+  `${prReviewers}` still gets the whole list.
+- **Add a reviewer from the run sheet.** Today the run sheet's Edit list opens
+  Settings. A "+ login" field there could add a one-off reviewer, or save one
+  to the list.
 
 ### Agent alerts (item 182)
 

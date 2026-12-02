@@ -761,6 +761,9 @@ export async function smokeUi(
   if (process.env['KOVAN_SMOKE_ITEM172'] && mode === 'seeded') {
     return { item172: await driveItem172(win, process.env['KOVAN_SMOKE_ITEM172']) };
   }
+  if (process.env['KOVAN_SMOKE_ITEM185'] && mode === 'seeded') {
+    return { item185: await driveItem185(win, process.env['KOVAN_SMOKE_ITEM185']) };
+  }
   if (process.env['KOVAN_SMOKE_ITEM181'] && mode === 'seeded') {
     return { item181: await driveItem181(win, process.env['KOVAN_SMOKE_ITEM181']) };
   }
@@ -5257,6 +5260,124 @@ async function driveItem181(win: BrowserWindow, prefix: string): Promise<Record<
 
   if (failures.length) throw new Error(`item 181: ${failures.join('; ')}`);
   return { opened, typo, tabMark, shared, storedBase: stored.base, rebuiltHasEdit: rebuilt.includes('a short test plan') };
+}
+
+/**
+ * Item 185: the run sheet's "Request review from" row. Every shared reviewer
+ * is ticked at first; unticking one leaves it out of the prompt; the pick
+ * comes back on the next sheet for the same repositories, and a different
+ * set of repositories keeps its own.
+ */
+async function driveItem185(win: BrowserWindow, prefix: string): Promise<Record<string, unknown>> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const failures: string[] = [];
+  const expect = (ok: unknown, what: string) => { if (!ok) failures.push(what); };
+  const shot = async (name: string) => {
+    win.webContents.invalidate();
+    await pause(300);
+    await win.webContents.capturePage();
+    await pause(400);
+    await writeFile(`${prefix}-${name}.png`, (await win.webContents.capturePage()).toPNG());
+    console.log(`shot: ${prefix}-${name}.png`);
+  };
+  const runPrompt = () => read(win, `document.getElementById('run-prompt')?.value ?? ''`) as Promise<string>;
+  const chips = () => read(win, `Array.from(document.querySelectorAll('.reviewer-chips button')).map(b => b.textContent.trim() + (b.getAttribute('aria-pressed') === 'true' ? '+' : '-'))`) as Promise<string[]>;
+  const chip = (name: string) => read(win, `Array.from(document.querySelectorAll('.reviewer-chips button')).find(b => b.textContent.trim() === ${JSON.stringify(name)}).click()`);
+  const openSheet = async () => {
+    await read(win, `document.querySelectorAll('.rows .row')[0]?.click()`);
+    await until(win, `Array.from(document.querySelectorAll('button')).some(b => /in an agent/.test(b.textContent))`, 8_000);
+    await read(win, `Array.from(document.querySelectorAll('button')).find(b => /in an agent/.test(b.textContent))?.click()`);
+    await until(win, `document.querySelector('.reviewer-chips') && document.getElementById('run-prompt')?.value.includes('Open the pull request')`, 10_000);
+    await pause(400);
+  };
+  const closeSheet = async () => {
+    await read(win, `document.querySelector('.run-sheet [aria-label="Close"]').click()`);
+    await until(win, `!document.querySelector('.run-sheet')`, 3_000);
+  };
+
+  // Two clones to run across, as item 172 makes them.
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync } = await import('node:fs');
+  const parent = mkdtempSync(path.join(os.tmpdir(), 'kovan-185-'));
+  for (const name of ['backend', 'frontend']) {
+    const repo = path.join(parent, name);
+    mkdirSync(repo);
+    execFileSync('git', ['-C', repo, 'init', '-q']);
+    execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', `git@github.com:acme/${name}.git`]);
+  }
+
+  win.setSize(1440, 900);
+  win.show();
+  await until(win, `document.querySelector('.rail-item[data-view="pulls"]')`, 15_000);
+  await read(win, `window.kovan.setSetting('repos.folders', [${JSON.stringify(parent)}])`);
+  await read(win, `window.kovan.runTargets(true)`);
+  await read(win, `(() => { try { localStorage.removeItem('kovan.run-choices'); } catch {} })()`);
+  await read(win, `window.kovan.setSetting('prompt.conventions', ${JSON.stringify({
+    baseBranch: 'develop', checks: [], untouchable: [], pullRequestReviewers: ['gidyb — Gidy', 'ledanni — Danni', 'octocat — Mona']
+  })})`);
+  win.webContents.send('kovan:snapshot', fixtureSnapshot(10));
+  await read(win, `document.querySelector('.rail-item[data-view="tickets"]')?.click()`);
+  await pause(300);
+  await openSheet();
+
+  const first = { chips: await chips(), prompt: await runPrompt() };
+  expect(first.chips.join(',') === 'Gidy+,Danni+,Mona+', `first chips ${first.chips}`);
+  expect(first.prompt.includes('Request a review from gidyb — Gidy, ledanni — Danni and octocat — Mona'), 'first prompt asks all three');
+  await shot('all');
+
+  await chip('Danni');
+  await until(win, `!document.getElementById('run-prompt').value.includes('ledanni')`, 5_000);
+  const unticked = await runPrompt();
+  expect(unticked.includes('Request a review from gidyb — Gidy and octocat — Mona'), 'unticked prompt');
+  const stored = await read(win, `JSON.parse(localStorage.getItem('kovan.run-choices') || '{}').reviewers`) as Record<string, { names: string[] }>;
+  expect(Object.values(stored ?? {}).some((e) => e.names.join(',') === 'gidyb — Gidy,octocat — Mona'), `stored ${JSON.stringify(stored)}`);
+  await shot('unticked');
+
+  // Next time, same repositories: the same pick.
+  await closeSheet();
+  await openSheet();
+  const again = await chips();
+  expect(again.join(',') === 'Gidy+,Danni-,Mona+', `reopened chips ${again}`);
+
+  // All, then None: the clause leaves the prompt entirely.
+  const link = (text: string) => read(win, `Array.from(document.querySelectorAll('.run-reviewers button.link')).find(b => b.textContent === ${JSON.stringify(text)}).click()`);
+  await link('All');
+  await until(win, `document.getElementById('run-prompt').value.includes('ledanni')`, 5_000);
+  await link('None');
+  await until(win, `!document.getElementById('run-prompt').value.includes('Request a review')`, 5_000);
+  const none = { chips: await chips(), note: await read(win, `document.querySelector('.run-reviewers .model-field-note').textContent`) };
+  expect(none.chips.every((c) => c.endsWith('-')) && String(none.note).startsWith('Nobody requested'), `none ${JSON.stringify(none)}`);
+
+  // A second folder is a different set: it starts from the start repository's
+  // pick, keeps its own once changed, and the first set's comes back.
+  let sets: unknown;
+  await read(win, `document.querySelector('.folder-button').click()`);
+  await pause(300);
+  const folders = await read(win, `document.querySelectorAll('.folder-option').length`) as number;
+  expect(folders >= 2, `folders offered ${folders}`);
+  if (folders >= 2) {
+    await pause(200);
+    await read(win, `Array.from(document.querySelectorAll('.folder-option input')).find(i => !i.checked).click()`);
+    await read(win, `document.body.click()`);
+    await pause(400);
+    const widened = await chips();
+    expect(widened.every((c) => c.endsWith('-')), `widened starts from the start repo's pick ${widened}`);
+    await chip('Mona');
+    await pause(300);
+    await read(win, `document.querySelector('.folder-button').click()`);
+    await pause(200);
+    await read(win, `Array.from(document.querySelectorAll('.folder-option')).find(r => r.querySelector('input').checked && !r.querySelector('.folder-main')).querySelector('input').click()`);
+    await read(win, `document.body.click()`);
+    await pause(400);
+    const narrowed = await chips();
+    expect(narrowed.every((c) => c.endsWith('-')), `narrowed back ${narrowed}`);
+    sets = { widened, narrowed };
+  }
+  await shot('none');
+  await closeSheet();
+
+  if (failures.length) throw new Error(`item 185: ${failures.join('; ')}`);
+  return { first: first.chips, again, none, sets };
 }
 
 /**

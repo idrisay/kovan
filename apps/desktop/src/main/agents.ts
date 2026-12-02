@@ -131,6 +131,11 @@ export interface Subject {
    * reviewed with `pull`, and merged ones read for context. Only on a review.
    */
   together?: { key: string; pulls: GroupReviewPull[]; context: PullSummary[] };
+  /**
+   * Who the pull request asks to review it, as ticked in the run sheet (item
+   * 185): a subset of the shared values. Absent, every configured one.
+   */
+  pullRequestReviewers?: string[];
 }
 
 /** Where the last list of agents is kept between launches (item 172). */
@@ -238,7 +243,10 @@ export class Agents {
 
   private async basePrompt(kind: RunKind, subject: Subject, test?: TestSelection): Promise<string> {
     const reviewers = this.host.config.get('runner.reviewers', [] as string[]);
-    const conventions = this.conventions();
+    const shared = this.conventions();
+    const conventions = Array.isArray(subject.pullRequestReviewers)
+      ? { ...shared, pullRequestReviewers: subject.pullRequestReviewers.filter((n) => typeof n === 'string') }
+      : shared;
 
     if (kind === 'implement' && subject.sentry) {
       return renderSentryPrompt(subject.sentry.issue, subject.sentry.frames, {

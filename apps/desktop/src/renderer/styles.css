@@ -2596,6 +2596,19 @@ body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-selec
 .run-test-accounts .checkbox-row { display: flex; align-items: center; gap: 7px; margin: 0; }
 .run-test-env .settings-note { margin: 8px 0 0; }
 
+/* The environment and the reviewers share a row (item 185), each wrapping
+   under the other when the sheet is narrow. */
+.run-options { display: flex; flex-wrap: wrap; gap: 12px; margin: 4px 0 14px; }
+.run-options:empty { display: none; }
+.run-options > .run-test-env, .run-options > .run-reviewers { flex: 1 1 360px; min-width: 0; margin: 0; }
+.run-reviewers {
+  border: 1px solid var(--hair); border-radius: 10px; padding: 10px 12px;
+  display: flex; flex-direction: column; justify-content: center; gap: 6px;
+}
+.run-reviewers-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.run-reviewers .env-picker { margin: 0; }
+.run-reviewers .model-field-note { margin: 0; }
+
 /* A section heading that folds its section (the description), GitHub-style.
    The whole heading is the target, like the conversation cards' headers. */
 .section-toggle {

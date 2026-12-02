@@ -71,3 +71,60 @@ export function folderMemoryFrom(stored: unknown): FolderMemory {
     ...(valid(source['lastTicket']) ? { lastTicket: source['lastTicket'] } : {})
   };
 }
+
+/**
+ * Item 185: which of the shared pull request reviewers a run requests, kept
+ * per set of repositories — `develop` with four reviewers on the backend and
+ * frontend together, one reviewer on the infra repository alone. The key is
+ * the chosen folders' repositories, sorted, so the order they were ticked in
+ * doesn't matter.
+ */
+export type ReviewerMemory = Record<string, { names: string[]; at: number }>;
+
+/** How many repository sets' reviewers are kept; the oldest go first. */
+export const REVIEWER_MEMORY_LIMIT = 50;
+
+/** `acme/backend + acme/frontend`, whatever order they were picked in. */
+export function repoSetKey(repos: readonly string[]): string {
+  return [...new Set(repos.map((r) => r.trim().toLowerCase()).filter(Boolean))].sort().join(' + ');
+}
+
+export function rememberReviewers(
+  memory: ReviewerMemory,
+  repos: readonly string[],
+  names: readonly string[],
+  now: number = Date.now()
+): ReviewerMemory {
+  const key = repoSetKey(repos);
+  if (!key) return memory;
+  return Object.fromEntries(
+    Object.entries({ ...memory, [key]: { names: [...new Set(names)], at: now } })
+      .sort(([, a], [, b]) => b.at - a.at)
+      .slice(0, REVIEWER_MEMORY_LIMIT)
+  );
+}
+
+/**
+ * Who to tick for these repositories: the last pick for exactly this set,
+ * else the last pick for the start repository on its own, else everyone
+ * configured (what a run requested before there was a choice). Only names
+ * still in the shared values come back, in their order there.
+ */
+export function recallReviewers(
+  memory: ReviewerMemory,
+  repos: readonly string[],
+  configured: readonly string[]
+): string[] {
+  const saved = memory[repoSetKey(repos)] ?? (repos[0] ? memory[repoSetKey([repos[0]])] : undefined);
+  if (!saved) return [...configured];
+  return configured.filter((name) => saved.names.includes(name));
+}
+
+/** A stored memory back, trusting nothing. */
+export function reviewerMemoryFrom(stored: unknown): ReviewerMemory {
+  if (!stored || typeof stored !== 'object') return {};
+  return Object.fromEntries(Object.entries(stored as Record<string, unknown>).filter(([, v]) => {
+    const e = v as { names?: unknown; at?: unknown };
+    return Boolean(e) && Array.isArray(e.names) && e.names.every((n) => typeof n === 'string') && typeof e.at === 'number';
+  })) as ReviewerMemory;
+}

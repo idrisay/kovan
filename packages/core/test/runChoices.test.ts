@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { FOLDER_MEMORY_LIMIT, folderMemoryFrom, recallFolders, rememberFolders, type FolderMemory } from '../src';
+import {
+  FOLDER_MEMORY_LIMIT, REVIEWER_MEMORY_LIMIT, folderMemoryFrom, recallFolders, recallReviewers, rememberFolders, rememberReviewers,
+  reviewerMemoryFrom, type FolderMemory, type ReviewerMemory
+} from '../src';
 
 const BE = '/code/acme-backend';
 const FE = '/code/acme-frontend';
@@ -38,5 +41,40 @@ describe('run sheet folder memory', () => {
     expect(Object.keys(m.bySubject)).toEqual(['a']);
     expect(m.lastTicket).toBeUndefined();
     expect(folderMemoryFrom(null)).toEqual({ bySubject: {} });
+  });
+});
+
+describe('run sheet reviewer memory (item 185)', () => {
+  const team = ['gidyb — Gidy', 'ledanni — Danni', 'sam'];
+
+  it('ticks everyone configured until a pick is kept', () => {
+    expect(recallReviewers({}, ['acme/backend'], team)).toEqual(team);
+  });
+
+  it('keeps a pick per set of repositories, in any order', () => {
+    let m = rememberReviewers({}, ['acme/backend', 'acme/frontend'], ['sam'], 1);
+    m = rememberReviewers(m, ['acme/infra'], [], 2);
+    expect(recallReviewers(m, ['acme/frontend', 'acme/backend'], team)).toEqual(['sam']);
+    expect(recallReviewers(m, ['acme/infra'], team)).toEqual([]);
+  });
+
+  it("falls back to the start repository's own pick", () => {
+    const m = rememberReviewers({}, ['acme/backend'], ['ledanni — Danni'], 1);
+    expect(recallReviewers(m, ['acme/backend', 'acme/frontend'], team)).toEqual(['ledanni — Danni']);
+    expect(recallReviewers(m, ['acme/frontend', 'acme/backend'], team)).toEqual(team);
+  });
+
+  it('drops names no longer in the shared values, and keeps their order', () => {
+    const m = rememberReviewers({}, ['acme/backend'], ['sam', 'gone', 'gidyb — Gidy'], 1);
+    expect(recallReviewers(m, ['acme/backend'], team)).toEqual(['gidyb — Gidy', 'sam']);
+  });
+
+  it('keeps the most recent sets only, and trusts nothing stored', () => {
+    let m: ReviewerMemory = {};
+    for (let i = 0; i < REVIEWER_MEMORY_LIMIT + 5; i++) m = rememberReviewers(m, [`r/${i}`], [], i);
+    expect(Object.keys(m)).toHaveLength(REVIEWER_MEMORY_LIMIT);
+    expect(m['r/0']).toBeUndefined();
+    expect(reviewerMemoryFrom({ a: { names: ['x'], at: 1 }, b: { names: 'x', at: 1 }, c: null })).toEqual({ a: { names: ['x'], at: 1 } });
+    expect(reviewerMemoryFrom('nope')).toEqual({});
   });
 });
