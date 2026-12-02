@@ -1011,6 +1011,10 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 .status-pill.running { background: color-mix(in srgb, var(--running) 16%, transparent); color: var(--running); }
 .status-pill.merged { background: rgba(139, 95, 160, 0.18); color: var(--merged); }
 .detail-pill-repo { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+/* People wrote these, so they stay in the reading face inside the mono meta
+   line (rule 5): the headline pill, a ticket's type and priority, the words
+   around a pull request's branches. */
+.detail-meta .status-pill, .detail-meta .meta-words { font-family: var(--sans); font-size: 11.5px; }
 .detail-meta code {
   background: rgba(255, 255, 255, 0.06); padding: 1px 6px; border-radius: 5px;
   font-family: var(--mono); font-size: 10.5px; color: var(--secondary);
@@ -1108,6 +1112,8 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
   flex: 1; min-width: 0; font-family: var(--mono); font-size: 11px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.subtask-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subtask-status { flex: none; font-size: 11.5px; color: var(--dim); }
 .adds { font-family: var(--mono); font-size: 11px; color: var(--pass); }
 .dels { font-family: var(--mono); font-size: 11px; color: var(--blocked-bright); }
 
@@ -1441,7 +1447,12 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
   background: var(--rail); border: 1px solid var(--hair-strong); border-radius: 8px;
   padding: 7px 28px 7px 10px; color: var(--prose); font: inherit; font-size: 12.5px; position: relative;
 }
-.folder-button::after { content: '▾'; position: absolute; right: 10px; color: var(--dim); font-size: 10px; }
+.folder-button::after {
+  /* The same chevron the Agent select beside it shows, not a text glyph. */
+  content: ''; position: absolute; right: 10px; top: 50%; width: 10px; height: 10px; margin-top: -5px;
+  background: var(--dim);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
 .folder-button:disabled { color: var(--dim); }
 .folder-button-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-menu { left: 0; right: 0; max-height: 300px; overflow-y: auto; }

@@ -1091,7 +1091,8 @@ export function PullPane({
         <span>{isMerged(pull) ? `merged ${formatAge(pull.mergedAt!)}` : formatAge(pull.updatedAt)}</span>
         {detail && (
           <span>
-            wants to merge into <code>{detail.baseRef}</code> from <code>{detail.headRef}</code>
+            <span className="meta-words">wants to merge into</span> <code>{detail.baseRef}</code>{' '}
+            <span className="meta-words">from</span> <code>{detail.headRef}</code>
           </span>
         )}
       </>
@@ -1371,8 +1372,8 @@ export function TicketPane({
     title: issue.summary,
     meta: (
       <>
-        <span>{issue.issueType}</span>
-        {issue.priority && <span>{issue.priority}</span>}
+        <span className="meta-words">{issue.issueType}</span>
+        {issue.priority && <span className="meta-words">{issue.priority}</span>}
         {issue.assignee && <span>{issue.assignee}</span>}
         <span>{formatAge(issue.updated)}</span>
       </>
@@ -1468,8 +1469,8 @@ export function TicketPane({
                     <button className="link" onClick={() => void window.kovan.openExternal(sub.url)}>
                       {sub.key}
                     </button>
-                    <span className="file-path">{sub.summary}</span>
-                    <span className="run-when">{sub.status}</span>
+                    <span className="subtask-title">{sub.summary}</span>
+                    <span className="subtask-status">{sub.status}</span>
                   </li>
                 ))}
               </ul>
