@@ -5,6 +5,33 @@ idea below is built, move it to **Done** with its item number and commit.
 
 ## Done
 
+### Item 189: The empty detail pane is a hive (2026-12-02)
+
+The pane with nothing open said one grey line. It now shows a bee on three
+honeycomb cells (`HiveArt.tsx`, drawn like the icons: 1.6 stroke,
+`currentColor`), "Nothing is blocked on you" with "Kovan checks again every
+minute." and **Show recently merged** when GitHub answered and nothing is
+blocked, otherwise "Pick a row to see it". The bee lands once; reduced
+motion keeps it still. Smoke `KOVAN_SMOKE_ITEM187` checks both headings, the
+link and that the list stays beside it.
+
+### Item 187: Reopening Kovan comes back where you left off (2026-12-02)
+
+- **Cause of the lost place:** item 163 only looked for the saved pull
+  request or ticket in the loaded lists, so one opened from Activity, search,
+  a linked ticket or a teammate's list was dropped at launch. It is fetched
+  by its id now, as a clicked Activity event is.
+- **Kept now:** the Filter box's text, the person picked for each list, a
+  hidden list, and the scroll of each list and each subject's detail
+  (`scrollMemory.ts`). A restore holds the position while the detail
+  renders, gives way to any scroll, click or key, and a scroll is saved even
+  when the window closes right after it.
+- **Checks:** `apps/desktop/test/scrollMemory.test.ts`; smoke
+  `KOVAN_SMOKE_ITEM187` opens a ticket, scrolls it, types a filter, reloads
+  the window and finds all three back (passed 7 runs in a row on fresh
+  profiles, after fixing two smoke-only timing issues: a window behind
+  others gets no scroll events or prompt timers).
+
 ### Item 186: The chosen accent reaches every hover, and stays readable (2026-12-02)
 
 Commit [`9ea6a72`](https://github.com/idrisay/kovan/commit/9ea6a72) on `main`. With Teal chosen, the solid

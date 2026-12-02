@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useMenuDismiss } from './menuDismiss';
 import {
   DEFAULT_PULL_SORT, describeGitHubBudget, formatAge, isBlocked, moveBy, moveItem, pinKind, PULL_SORTS, pullPinKey, sessionPinKey,
-  sortPulls, ticketPinKey, withSelected, type PullSort
+  sortPulls, ticketPinKey, withSelected, githubAnswered, type PullSort
 } from '@kovan/core';
 import type {
   JiraIssue, PolledProvider, PullSummary, RunKind, RunTarget, SentryFrame, SentryIssue,
@@ -23,6 +23,8 @@ import { RunningAgentsPane, RunningAgentsRow, idleAgents, useRunningAgents } fro
 import { Resizer } from './Resizer';
 import { useTerminalFontSize } from './terminalFontSize';
 import { findSubject, type Selection, SessionName } from './sessionSubject';
+import { useScrollMemory } from './scrollMemory';
+import { HiveArt } from './HiveArt';
 import { SessionHoverCard, SessionStateIcon, sessionDot, useHoverCard, useSeenStatus } from './sessionCard';
 import { ErrorBoundary } from './ErrorBoundary';
 import { ActivityEventPane, ActivityList, ActivityToasts, useActivity } from './Activity';
@@ -80,6 +82,37 @@ type ViewId = 'pulls' | 'tickets' | 'sentry' | 'mixpanel' | 'activity' | 'worksp
 
 /** Where each window was, per workspace (item 163). */
 const PLACE_KEY = 'kovan.place';
+const FILTER_KEY = 'kovan.filter-text';
+const QUEUE_HIDDEN_KEY = 'kovan.queue-hidden';
+const PULL_PERSON_KEY = 'kovan.person.pulls';
+const TICKET_PERSON_KEY = 'kovan.person.tickets';
+
+/** A per-window preference from localStorage, or the fallback. */
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : (JSON.parse(raw) as T);
+  } catch {
+    return fallback;
+  }
+}
+function writeStored(key: string, value: unknown): void {
+  try {
+    if (value === undefined || value === '') localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch { /* this launch only */ }
+}
+
+/** A pull request (`owner/repo#12`) or ticket (`ACME-12`) fetched by its id,
+ *  for one that isn't in any loaded list. Sentry issues can't be. */
+function loadSubject(subject: string): Promise<Selection> | undefined {
+  const hash = subject.lastIndexOf('#');
+  if (hash > 0) {
+    const number = Number(subject.slice(hash + 1));
+    return Number.isFinite(number) ? window.kovan.pullSummary(subject.slice(0, hash), number).then((pull) => ({ pull })) : undefined;
+  }
+  return /^[A-Z][A-Z0-9]+-\d+$/.test(subject) ? window.kovan.ticketDetail(subject).then((issue) => ({ issue })) : undefined;
+}
 
 const VIEWS: { id: ViewId; label: string; icon: (props: { size?: number }) => JSX.Element }[] = [
   { id: 'pulls', label: 'Pull requests', icon: PullRequestIcon },
@@ -713,7 +746,9 @@ export function App() {
   // the way VS Code's activity bar does. Going to any other view — by the rail
   // or by opening a session, ticket or pull request from somewhere — brings it
   // back, since that view's list is what you went there for.
-  const [queueHidden, setQueueHidden] = useState(false);
+  // Item 187: a hidden list stays hidden across a relaunch.
+  const [queueHidden, setQueueHidden] = useState(() => readStored(QUEUE_HIDDEN_KEY, false));
+  useEffect(() => writeStored(QUEUE_HIDDEN_KEY, queueHidden || undefined), [queueHidden]);
   useEffect(() => setQueueHidden(false), [view]);
   // The workspace view is mounted on its first visit and kept from then on;
   // see `keep-alive` below. Not before: opening Kovan must not scan folders.
@@ -790,7 +825,9 @@ export function App() {
       sentry?: { issue: SentryIssue; frames: SentryFrame[] };
     }) | undefined
   >();
-  const [filter, setFilter] = useState('');
+  // Item 187: the Filter box's text comes back too, like the filters (item 93).
+  const [filter, setFilter] = useState(() => readStored(FILTER_KEY, ''));
+  useEffect(() => writeStored(FILTER_KEY, filter), [filter]);
   const [collapsed, setCollapsed] = useState<Set<string>>(storedCollapsed);
   // Item 93: the filters and sorts you left are the ones you come back to.
   const [savedPrefs] = useState(() => loadViewPrefs({
@@ -851,6 +888,9 @@ export function App() {
     }
   }, []);
   const nav = useNavHistory(place, placeKey, goTo, placeRefines);
+  // Item 187: each list's scroll, and each subject's place in its detail.
+  useScrollMemory('.queue-list.main-list', view === 'sessions' || view === 'workspace' ? undefined : `list:${view}`);
+  useScrollMemory('.detail-scroll', 'subject' in place && place.subject ? `detail:${place.subject}` : undefined);
 
   // Where you were (item 163): the view, the pull request, ticket or Sentry
   // issue open in it, and the session on screen, saved per workspace (the
@@ -884,9 +924,20 @@ export function App() {
     const subject = pendingSubject.current;
     if (!subject) return;
     const found = findSubject(subject, snapshot);
-    if (found) setSelected(found);
-    // Found, or the first real snapshot hasn't got it any more: stop waiting.
-    if (found || snapshot.at > 0) pendingSubject.current = undefined;
+    if (found) {
+      setSelected(found);
+      pendingSubject.current = undefined;
+      return;
+    }
+    if (snapshot.at === 0) return;
+    // Not in any loaded list (opened from Activity, search, a linked ticket
+    // or a teammate's list): fetch it the way a clicked Activity event does.
+    const load = loadSubject(subject);
+    if (!load) { pendingSubject.current = undefined; return; }
+    load.then(
+      (loaded) => { if (pendingSubject.current === subject) setSelected(loaded); },
+      () => undefined
+    ).finally(() => { if (pendingSubject.current === subject) pendingSubject.current = undefined; });
   }, [snapshot]);
   useEffect(() => {
     if (!placeReady || !placeStore.current || pendingSubject.current) return;
@@ -1047,12 +1098,7 @@ export function App() {
     }
     setSelected({});
     const shown = { ...event, read: true };
-    const hash = event.subject.lastIndexOf('#');
-    const load: Promise<Selection> | undefined = hash > 0
-      ? window.kovan.pullSummary(event.subject.slice(0, hash), Number(event.subject.slice(hash + 1))).then((pull) => ({ pull }))
-      : /^[A-Z][A-Z0-9]+-\d+$/.test(event.subject)
-        ? window.kovan.ticketDetail(event.subject).then((issue) => ({ issue }))
-        : undefined;
+    const load = loadSubject(event.subject);
     if (!load) {
       setEventPane({ event: shown });
       return;
@@ -1212,9 +1258,11 @@ export function App() {
 
   // Item 164: whose pull requests and tickets the lists show. Undefined is
   // yours. Per list, since a GitHub login and a Jira account aren't the same
-  // person to Kovan; not remembered across launches.
-  const [pullPerson, setPullPerson] = useState<Teammate>();
-  const [ticketPerson, setTicketPerson] = useState<Teammate>();
+  // person to Kovan. Remembered across launches (item 187), like the filters.
+  const [pullPerson, setPullPerson] = useState<Teammate | undefined>(() => readStored<Teammate | undefined>(PULL_PERSON_KEY, undefined));
+  const [ticketPerson, setTicketPerson] = useState<Teammate | undefined>(() => readStored<Teammate | undefined>(TICKET_PERSON_KEY, undefined));
+  useEffect(() => writeStored(PULL_PERSON_KEY, pullPerson), [pullPerson]);
+  useEffect(() => writeStored(TICKET_PERSON_KEY, ticketPerson), [ticketPerson]);
   const [personMerged, setPersonMerged] = useState(MERGED_STEP);
   useEffect(() => setPersonMerged(MERGED_STEP), [pullPerson?.id]);
   const loadPersonPulls = useCallback((login: string) => window.kovan.personPulls(login, personMerged), [personMerged]);
@@ -1629,7 +1677,7 @@ export function App() {
                   )}
                 </div>
 
-                <div className="queue-list">
+                <div className="queue-list main-list">
                   {view === 'activity' ? (
                     <ActivityList
                       inbox={activity.inbox} filter={filter} selectedId={activityId} onOpen={openEvent}
@@ -1855,9 +1903,10 @@ export function App() {
                 ) : view === 'activity' && eventPane ? (
                   <ActivityEventPane event={eventPane.event} loading={eventPane.loading} error={eventPane.error} />
                 ) : (
-                  <p className="quiet centred">
-                    Pick a row to see it, and to hand it to an agent.
-                  </p>
+                  <EmptyHive
+                    clear={view === 'pulls' && !pullPerson && snapshot.at > 0 && githubAnswered(snapshot) && snapshot.blocked.length === 0}
+                    onShowMerged={view === 'pulls' && collapsed.has('merged') && snapshot.merged.length > 0 ? () => toggleGroup('merged') : undefined}
+                  />
                 )}
                 </ErrorBoundary>
               </main>
@@ -2576,6 +2625,32 @@ function Empty({ onConnect }: { onConnect: () => void }) {
         when your editor is closed — and hands the blocked thing to a coding agent.
       </p>
       <button className="primary" onClick={onConnect}>Connect a service</button>
+    </div>
+  );
+}
+
+/**
+ * The detail pane with nothing open (item 189). When GitHub answered and
+ * nothing is blocked on you, it says so, as the reason the pane is quiet;
+ * otherwise it says what a row does. Never claims "nothing blocked" before
+ * the first answer, or from a failed poll's empty lists.
+ */
+function EmptyHive({ clear, onShowMerged }: { clear: boolean; onShowMerged?: (() => void) | undefined }) {
+  return (
+    <div className="empty empty-hive">
+      <HiveArt />
+      {clear ? (
+        <>
+          <h2>Nothing is blocked on you</h2>
+          <p>Kovan checks again every minute.</p>
+          {onShowMerged && <button type="button" className="link" onClick={onShowMerged}>Show recently merged</button>}
+        </>
+      ) : (
+        <>
+          <h2>Pick a row to see it</h2>
+          <p>From there you can hand it to an agent.</p>
+        </>
+      )}
     </div>
   );
 }

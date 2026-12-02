@@ -132,6 +132,15 @@ own marks, all in the same grey (`currentColor`, item 136). The terminal keeps
 Kovan's unboxed `>_` (item 132), and the stop square in Quick model jobs stays
 solid.
 
+The one hand-drawn picture is the empty detail pane's hive (`HiveArt.tsx`,
+item 189): a bee on three honeycomb cells, since kovan is Turkish for
+beehive. It follows the icons' rules (1.6 stroke, `currentColor` in `--dim`,
+no fill), so it needs no theme or accent variant. It is that screen's one
+bold thing: the bee lands once when the pane appears (reduced motion keeps it
+still), and nothing else on the pane moves. The heading says "Nothing is
+blocked on you" only when GitHub answered and the blocked list is empty;
+otherwise "Pick a row to see it".
+
 Put at most one `.primary` in a row. Separate groups of different weights with
 the existing vertical rule, not with space alone. A detail header's action bar
 holds only what Kovan does — agent runs, then quick model reads; opening the
@@ -889,7 +898,16 @@ main and `isMac` (`renderer/platform.ts`) in the window. Nothing else forks.
   tabs, the current one, open folders, Files or Changes). Put back at
   launch; a subject waits for the first snapshot that has it, and nothing is
   saved before that. Tabs come back only at launch, never on a workspace
-  switch, which could drop unsaved edits.
+  switch, which could drop unsaved edits. A subject that is in no loaded list
+  (opened from Activity, search, a linked ticket, a teammate's list) is
+  fetched by its id, as a clicked Activity event is (item 187).
+- **What the lists showed** (item 187) comes back too: the Filter box's text
+  (`kovan.filter-text`), the person picked for each list
+  (`kovan.person.pulls|tickets`), a hidden list (`kovan.queue-hidden`), and
+  where each list and each subject's detail was scrolled (`kovan.scroll`,
+  `renderer/scrollMemory.ts`, the 80 most recent). A scroll restore waits
+  for the pane to be tall enough, holds the position while the detail
+  finishes rendering, and gives way the moment you scroll, click or type.
 - **localStorage**: per-window visual preferences (sizes, dock, sidebar width,
   last picker choice). Wrap every read and write in `try`. The app must work
   without it.

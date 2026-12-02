@@ -2,9 +2,9 @@
  * The filters and sorts that come back when Kovan is reopened (item 93):
  * Pull requests' filter and sort, Tickets' filter and sort. Per window, so
  * localStorage (DESIGN.md: preferences vs settings) — every read and write in
- * try, and the defaults when it isn't there. The text in the Filter box
- * isn't kept: it's a search you're doing now, and coming back to a list
- * narrowed by yesterday's search would look like missing tickets.
+ * try, and the defaults when it isn't there. The Filter box's text is kept
+ * too since item 187 (`App.tsx`), in the box where it shows, so a narrowed
+ * list says why it is narrowed.
  */
 
 import { choiceFrom, facetsFromJson, facetsToJson } from '@kovan/core';

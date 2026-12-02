@@ -764,6 +764,9 @@ export async function smokeUi(
   if (process.env['KOVAN_SMOKE_ACCENTS'] && mode === 'seeded') {
     return { accents: await driveAccents(win, process.env['KOVAN_SMOKE_ACCENTS']) };
   }
+  if (process.env['KOVAN_SMOKE_ITEM187'] && mode === 'seeded') {
+    return { item187: await driveItem187(win, process.env['KOVAN_SMOKE_ITEM187']) };
+  }
   if (process.env['KOVAN_SMOKE_ITEM185'] && mode === 'seeded') {
     return { item185: await driveItem185(win, process.env['KOVAN_SMOKE_ITEM185']) };
   }
@@ -5360,6 +5363,103 @@ async function driveAccents(win: BrowserWindow, prefix: string): Promise<Record<
  * comes back on the next sheet for the same repositories, and a different
  * set of repositories keeps its own.
  */
+/**
+ * Items 187 and 189: the empty pane's hive, in both its states, and coming
+ * back where you left off — the view, the ticket, its scroll and the Filter
+ * text — after the window reloads, as it does on a relaunch.
+ */
+async function driveItem187(win: BrowserWindow, prefix: string): Promise<Record<string, unknown>> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const failures: string[] = [];
+  const expect = (ok: unknown, what: string) => { if (!ok) failures.push(what); };
+  // Right after a reload the compositor can refuse a capture (UnknownVizError).
+  const shot = async (name: string) => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        win.webContents.invalidate();
+        await pause(300 * attempt);
+        await writeFile(`${prefix}-${name}.png`, (await win.webContents.capturePage()).toPNG());
+        console.log(`shot: ${prefix}-${name}.png`);
+        return;
+      } catch (err) {
+        if (attempt === 4) { failures.push(`shot ${name}: ${String(err)}`); return; }
+      }
+    }
+  };
+  const heading = () => read(win, `document.querySelector('.empty-hive h2')?.textContent ?? null`);
+  const report: Record<string, unknown> = {};
+
+  win.setSize(1440, 900);
+  win.show();
+  await until(win, `document.querySelector('.rail-item[data-view="pulls"]')`, 15_000);
+  await read(win, `(() => { for (const k of ['kovan.filter-text', 'kovan.scroll']) localStorage.removeItem(k); })()`);
+  win.webContents.send('kovan:snapshot', fixtureSnapshot(10));
+  // Clicking the view you're on hides its list, so only click to switch.
+  await read(win, `(() => { const r = document.querySelector('.rail-item[data-view="pulls"]'); if (r && r.getAttribute('aria-expanded') === null) r.click(); })()`);
+  await until(win, `document.querySelector('.empty-hive')`, 8_000);
+  report['listShown'] = await read(win, `Boolean(document.querySelector('.queue-list.main-list'))`);
+  expect(report['listShown'], 'the list is beside the empty pane');
+  report['withBlocked'] = await heading();
+  expect(report['withBlocked'] === 'Pick a row to see it', `with a blocked PR: ${report['withBlocked']}`);
+  await shot('pick');
+
+  win.webContents.send('kovan:snapshot', { ...fixtureSnapshot(10), blocked: [], at: Date.now() });
+  await until(win, `document.querySelector('.empty-hive h2')?.textContent === 'Nothing is blocked on you'`, 5_000);
+  report['clear'] = await heading();
+  report['showMerged'] = await read(win, `Boolean(Array.from(document.querySelectorAll('.empty-hive button')).find(b => b.textContent === 'Show recently merged'))`);
+  expect(report['clear'] === 'Nothing is blocked on you', `nothing blocked: ${report['clear']}`);
+  expect(report['showMerged'], 'Show recently merged offered');
+  report['art'] = await read(win, `(() => { const r = document.querySelector('.hive-art').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), color: getComputedStyle(document.querySelector('.hive-art')).color }; })()`);
+  await shot('clear');
+  await read(win, `Array.from(document.querySelectorAll('.empty-hive button')).find(b => b.textContent === 'Show recently merged').click()`);
+  await pause(300);
+  report['mergedOpened'] = await read(win, `!document.querySelector('.empty-hive button')`);
+  expect(report['mergedOpened'], 'the link opened Recently merged and went away');
+
+  // Where you were: a ticket, scrolled, with text in the Filter box.
+  win.webContents.send('kovan:snapshot', fixtureSnapshot(10));
+  await read(win, `document.querySelector('.rail-item[data-view="tickets"]')?.click()`);
+  await until(win, `document.querySelectorAll('.rows .row').length > 0`, 5_000);
+  await read(win, `document.querySelectorAll('.rows .row')[0].click()`);
+  await until(win, `(() => { const d = document.querySelector('.detail-scroll'); return d && d.scrollHeight - d.clientHeight > 500; })()`, 10_000);
+  // A pane's first 400ms after opening isn't saved (its content settling), so
+  // scroll the way a person would: after it has opened. A window behind
+  // others gets no frames, so no scroll event of its own: send it.
+  await pause(700);
+  await read(win, `(() => { const d = document.querySelector('.detail-scroll'); d.scrollTop = 420; d.dispatchEvent(new Event('scroll')); })()`);
+  await read(win, `(() => {
+    const input = document.getElementById('q');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'tables');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  // A window behind others has its timers held to about one a second.
+  await pause(2_000);
+  const before = await read(win, `({ title: document.querySelector('.detail h2')?.textContent, top: document.querySelector('.detail-scroll').scrollTop, room: document.querySelector('.detail-scroll').scrollHeight - document.querySelector('.detail-scroll').clientHeight })`) as { title: string; top: number };
+
+  win.webContents.reload();
+  await pause(500);
+  await until(win, `document.querySelector('.rail-item[data-view="tickets"]')`, 15_000);
+  win.webContents.send('kovan:snapshot', fixtureSnapshot(10));
+  await until(win, `document.querySelector('.detail h2')?.textContent === ${JSON.stringify(before.title)}`, 10_000);
+  await pause(1_500);
+  const after = await read(win, `({
+    view: document.querySelector('.rail-item.active, .rail-item[aria-current="page"]')?.dataset.view ?? null,
+    title: document.querySelector('.detail h2')?.textContent ?? null,
+    top: document.querySelector('.detail-scroll')?.scrollTop ?? null,
+    filter: document.getElementById('q')?.value ?? null,
+    room: (() => { const d = document.querySelector('.detail-scroll'); return d ? d.scrollHeight - d.clientHeight : null; })()
+  })`) as { view: string | null; title: string | null; top: number | null; filter: string | null };
+  report['before'] = before;
+  report['after'] = after;
+  expect(after.title === before.title, `ticket back: ${after.title}`);
+  expect(after.top !== null && Math.abs(after.top - before.top) <= 2, `scroll back: ${after.top} vs ${before.top}`);
+  expect(after.filter === 'tables', `filter text back: ${after.filter}`);
+  await shot('restored');
+  await read(win, `(() => { for (const k of ['kovan.filter-text', 'kovan.scroll']) localStorage.removeItem(k); })()`);
+
+  return { ok: failures.length === 0, failures, ...report };
+}
+
 async function driveItem185(win: BrowserWindow, prefix: string): Promise<Record<string, unknown>> {
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const failures: string[] = [];
