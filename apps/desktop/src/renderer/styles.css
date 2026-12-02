@@ -51,6 +51,9 @@
      colour of its own and not one of the four status greens and reds. */
   --merged: #9a7bc8;
   --clay-bright: #e9946f;
+  /* Text and ticks drawn on a clay fill: dark on the dark themes' lighter
+     accents, near-white on the light themes' darker ones. */
+  --on-clay: #1a1206;
   --pass: #6fa97f;
   --running: #d0a05a;
   --blocked: #c4635a;
@@ -110,8 +113,9 @@
   --muted: #77767a;
   --dim: #8a8984;
 
-  --clay: #c0603c;
-  --clay-bright: #a8502f;
+  --clay: #af5737;
+  --clay-bright: #99492b;
+  --on-clay: #fff7f2;
   --merged: #7a5aa8;
   --pass: #4e8a62;
   --running: #a9783a;
@@ -127,9 +131,8 @@
   background: rgba(20, 20, 19, 0.03);
   border-color: rgba(20, 20, 19, 0.12);
 }
-:root[data-theme='light'] .primary { color: #fff7f2; }
-/* ...but the outline variant has no clay behind it to sit on. Left to inherit
-   the rule above, "Review in an agent" was near-white text on a near-white
+/* The outline variant has no clay behind it to sit on. Left to inherit
+   `--on-clay`, "Review in an agent" was near-white text on a near-white
    pane in light mode: a bordered pill with nothing in it. */
 :root[data-theme='light'] .primary.outline { color: var(--clay); }
 :root[data-theme='light'] .primary.outline:hover:not(:disabled) { color: var(--clay-bright); }
@@ -222,12 +225,12 @@
 :root[data-accent='ocean'] { --clay: #5a9bd8; --clay-bright: #7ab2e4; }
 :root[data-accent='slate'] { --clay: #7d97b0; --clay-bright: #98aec3; }
 :root[data-accent='ochre'] { --clay: #c9a040; --clay-bright: #d8b562; }
-:root[data-theme='light'][data-accent='rose'] { --clay: #b8517a; --clay-bright: #9c4066; }
-:root[data-theme='light'][data-accent='teal'] { --clay: #2a8a7c; --clay-bright: #217267; }
+:root[data-theme='light'][data-accent='rose'] { --clay: #b24f76; --clay-bright: #9c4066; }
+:root[data-theme='light'][data-accent='teal'] { --clay: #267e71; --clay-bright: #206d63; }
 :root[data-theme='light'][data-accent='violet'] { --clay: #7a5ac0; --clay-bright: #6547a6; }
-:root[data-theme='light'][data-accent='ocean'] { --clay: #3f78b4; --clay-bright: #33649a; }
-:root[data-theme='light'][data-accent='slate'] { --clay: #5a7d9a; --clay-bright: #486882; }
-:root[data-theme='light'][data-accent='ochre'] { --clay: #a8842c; --clay-bright: #8d6e22; }
+:root[data-theme='light'][data-accent='ocean'] { --clay: #3c73ad; --clay-bright: #326398; }
+:root[data-theme='light'][data-accent='slate'] { --clay: #54748f; --clay-bright: #45647d; }
+:root[data-theme='light'][data-accent='ochre'] { --clay: #8a6c24; --clay-bright: #765c1d; }
 
 /* Colour-safe status: the five status hues pushed further apart, so they
    stay distinct for colour-blind eyes. Laid over whichever theme is on. */
@@ -349,10 +352,10 @@ button.statusbar-item:hover { color: var(--secondary); background: rgba(255, 255
 
 .primary {
   padding: 7px 13px; border: 0; border-radius: 8px;
-  background: var(--clay); color: #1a1206;
+  background: var(--clay); color: var(--on-clay);
   font-size: 12px; font-weight: 600;
 }
-.primary:hover:not(:disabled) { background: #e0855f; }
+.primary:hover:not(:disabled) { background: var(--clay-bright); }
 .primary:disabled { opacity: 0.5; cursor: default; }
 
 /*
@@ -379,7 +382,7 @@ button.statusbar-item:hover { color: var(--secondary); background: rgba(255, 255
   background: none; border: 0; padding: 0;
   color: var(--clay); font-size: 11.5px; text-decoration: underline;
 }
-.link:hover { color: #f0a183; }
+.link:hover { color: var(--clay-bright); }
 
 .errors { padding: 7px 14px; background: color-mix(in srgb, var(--blocked) 10%, transparent); flex: none; }
 .error { color: #e19187; font-size: 11.5px; }
@@ -470,7 +473,7 @@ button.statusbar-item:hover { color: var(--secondary); background: rgba(255, 255
 .filter-menu-host { position: relative; display: flex; }
 .filter-count {
   position: absolute; top: -3px; right: -3px; min-width: 13px; height: 13px;
-  padding: 0 3px; border-radius: 7px; background: var(--clay); color: #1a1310;
+  padding: 0 3px; border-radius: 7px; background: var(--clay); color: var(--on-clay);
   font-family: var(--mono); font-size: 9px; font-weight: 600;
   display: grid; place-items: center;
 }
@@ -553,7 +556,7 @@ button.statusbar-item:hover { color: var(--secondary); background: rgba(255, 255
   background: none; border: 0;
   font-family: var(--mono); font-size: 11px; color: var(--clay);
 }
-.more:hover:not(:disabled) { background: rgba(255, 255, 255, 0.03); color: #f0a183; }
+.more:hover:not(:disabled) { background: rgba(255, 255, 255, 0.03); color: var(--clay-bright); }
 .more:disabled { color: var(--dim); cursor: default; }
 
 .rows { list-style: none; margin: 0; padding: 0; }
@@ -981,7 +984,7 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 .filter-option input[type='checkbox']:checked::after {
   content: ''; position: absolute; left: 4px; top: 1px;
   width: 4px; height: 7px;
-  border: solid #1a1310; border-width: 0 1.6px 1.6px 0;
+  border: solid var(--on-clay); border-width: 0 1.6px 1.6px 0;
   transform: rotate(40deg);
 }
 
@@ -2084,7 +2087,7 @@ body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-selec
 .status-bar .save {
   display: flex; align-items: center; gap: 6px;
   border: 0; border-radius: 6px; padding: 3px 9px;
-  background: var(--clay); color: #1a0f0a; font-family: var(--sans);
+  background: var(--clay); color: var(--on-clay); font-family: var(--sans);
   font-size: 11px; font-weight: 600;
 }
 .status-bar .save kbd {
@@ -2222,7 +2225,6 @@ body.dragging-row, body.dragging-row * { cursor: grabbing !important; user-selec
 }
 :root[data-theme='light'] .diff-add { background: color-mix(in srgb, var(--pass) 13%, transparent); }
 :root[data-theme='light'] .diff-del { background: color-mix(in srgb, var(--blocked) 11%, transparent); }
-:root[data-theme='light'] .status-bar .save { color: #fff7f2; }
 
 :root[data-theme='light'] .status-pill { background: rgba(20, 20, 19, 0.05); }
 :root[data-theme='light'] .timeline-card { background: #fff; border-color: var(--hair-strong); }

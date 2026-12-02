@@ -761,6 +761,9 @@ export async function smokeUi(
   if (process.env['KOVAN_SMOKE_ITEM172'] && mode === 'seeded') {
     return { item172: await driveItem172(win, process.env['KOVAN_SMOKE_ITEM172']) };
   }
+  if (process.env['KOVAN_SMOKE_ACCENTS'] && mode === 'seeded') {
+    return { accents: await driveAccents(win, process.env['KOVAN_SMOKE_ACCENTS']) };
+  }
   if (process.env['KOVAN_SMOKE_ITEM185'] && mode === 'seeded') {
     return { item185: await driveItem185(win, process.env['KOVAN_SMOKE_ITEM185']) };
   }
@@ -5260,6 +5263,95 @@ async function driveItem181(win: BrowserWindow, prefix: string): Promise<Record<
 
   if (failures.length) throw new Error(`item 181: ${failures.join('; ')}`);
   return { opened, typo, tabMark, shared, storedBase: stored.base, rebuiltHasEdit: rebuilt.includes('a short test plan') };
+}
+
+/**
+ * Accents in the real app: under each theme tone and every curated accent,
+ * the solid run button rests on `--clay` and, with the pointer over it,
+ * turns `--clay-bright` — never a hard-coded shade (a literal clay hover once
+ * turned Teal buttons orange). The pointer moves through the debugger
+ * protocol, so `:hover` is the browser's own. A shot per pair, hovered, for
+ * a look by eye. `KOVAN_SMOKE_ACCENTS=<shot prefix>`.
+ */
+async function driveAccents(win: BrowserWindow, prefix: string): Promise<Record<string, unknown>> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const failures: string[] = [];
+  const click = (selector: string) => read(win, `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return false; e.click(); return true; })()`);
+  const clickText = (scope: string, text: string) => read(win, `(() => { const e = Array.from(document.querySelectorAll(${JSON.stringify(scope)})).find(b => b.textContent.trim().startsWith(${JSON.stringify(text)})); if (!e) return false; e.click(); return true; })()`);
+  const openSettings = async () => {
+    await click('.rail-item[aria-label="Settings"]');
+    await until(win, `document.querySelector('.settings-list')`, 5_000);
+    await read(win, `document.querySelector('.settings-row[data-section="appearance"]:not(.open) .settings-row-head')?.click()`);
+    await pause(200);
+  };
+  const closeSettings = async () => {
+    await click('.sheet-head [aria-label="Close"]');
+    await until(win, `!document.querySelector('.settings-list')`, 5_000);
+  };
+  /** What a token paints as, in the browser's own rgb() form. */
+  const token = (name: string) => read(win, `(() => { const p = document.createElement('i'); p.style.background = 'var(${name})';
+    document.body.append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; })()`) as Promise<string>;
+  const button = `Array.from(document.querySelectorAll('button.primary:not(.outline)')).find(b => /in an agent/.test(b.textContent) && !b.disabled)`;
+  const move = (x: number, y: number) => win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, pointerType: 'mouse' });
+
+  win.setSize(1440, 900);
+  win.show();
+  await until(win, `document.querySelector('.rail-item[data-view="tickets"]')`, 15_000);
+  win.webContents.send('kovan:snapshot', fixtureSnapshot(10));
+  await click('.rail-item[data-view="tickets"]');
+  await pause(300);
+  await click('.rows .row');
+  await until(win, button, 8_000);
+  win.webContents.debugger.attach('1.3');
+
+  const report: Record<string, unknown> = {};
+  try {
+    await openSettings();
+    await clickText('.theme-picker button', 'Always one');
+    for (const theme of ['Dark', 'Light']) {
+      for (const accent of ['Clay', 'Teal', 'Rose', 'Violet', 'Ocean', 'Slate', 'Ochre']) {
+        if (!(await read(win, `Boolean(document.querySelector('.settings-list'))`))) await openSettings();
+        await until(win, `document.querySelector('.accent-picker')`, 3_000);
+        const picked = [await clickText('.theme-grid .theme-name', theme), await clickText('.accent-picker button', accent)];
+        await pause(150);
+        await closeSettings();
+        const key = `${theme.toLowerCase()}-${accent.toLowerCase()}`;
+        if (!(await until(win, button, 2_000))) {
+          // Settings can leave the ticket closed; open it again.
+          await click('.rail-item[data-view="tickets"]');
+          await pause(300);
+          await click('.rows .row');
+          if (!(await until(win, button, 5_000))) { failures.push(`${key}: no run button to hover`); continue; }
+        }
+        await move(5, 5);
+        await pause(250);
+        // The detail can re-render under us (a refresh lands), so each read finds the button afresh.
+        const at = await read(win, `(() => { const b = ${button}; if (!b) return null; const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`) as { x: number; y: number } | null;
+        const paint = () => read(win, `(() => { const b = ${button}; return b ? getComputedStyle(b).backgroundColor : null; })()`);
+        if (!at) { failures.push(`${key}: run button went away`); continue; }
+        const rest = await paint();
+        // Two steps in: the first move after an attach can land before the page tracks the pointer.
+        await move(at.x - 2, at.y);
+        await move(at.x, at.y);
+        await until(win, `(() => { const b = ${button}; return b && b.matches(':hover'); })()`, 1_500);
+        await pause(300);
+        const hovered = await paint();
+        const clay = await token('--clay');
+        const bright = await token('--clay-bright');
+        report[key] = { rest, hovered, clay, bright };
+        if (rest !== clay) failures.push(`${key}: rests ${rest}, --clay is ${clay}`);
+        if (hovered !== bright) failures.push(`${key}: hovers ${hovered}, --clay-bright is ${bright}`);
+        await writeFile(`${prefix}-${key}.png`, (await win.webContents.capturePage()).toPNG());
+        console.log(`shot: ${prefix}-${key}.png`);
+      }
+    }
+  } finally {
+    win.webContents.debugger.detach();
+    for (const [key, value] of [['appearance.theme', 'system'], ['appearance.accent', 'clay']] as const) {
+      await read(win, `window.kovan.setSetting(${JSON.stringify(key)}, ${JSON.stringify(value)})`);
+    }
+  }
+  return { ok: failures.length === 0, failures, ...report };
 }
 
 /**

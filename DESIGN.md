@@ -38,7 +38,7 @@ can't express.
 |---|---|---|
 | Surfaces | `--rail` `--sidebar` `--editor` `--card` | Elevation, in that order |
 | Text | `--title` `--strong` `--body` `--prose` `--secondary` `--meta` `--muted` `--dim` | Brightest to dimmest. Headings `--title`, reading `--prose`, labels `--meta`, placeholders and ages `--dim` |
-| Accent | `--clay` `--clay-bright` | Rule 2 |
+| Accent | `--clay` `--clay-bright` `--on-clay` | Rule 2. `--clay-bright` is the hover step (lighter on dark, darker on light); `--on-clay` is text or a tick drawn on a clay fill |
 | Status | `--pass` `--running` `--blocked` `--waiting` `--merged` | Only for state |
 | Lines | `--hair` `--hair-strong` `--wash` | Rule 4 |
 | Type | `--sans` (IBM Plex Sans) · `--mono` (IBM Plex Mono) · `--display` (Space Grotesk) | Display only for pane and sheet titles |
@@ -49,7 +49,17 @@ Every colour needs a value in both themes. Dark is `:root`, light is
 to it, or it must be a token. A tint of the accent or a status is
 `color-mix(in srgb, var(--clay) 14%, transparent)`, never a literal `rgba()`:
 the accent and the status colours change with the theme, the accent choice and
-colour-safe status, and a literal would not follow them.
+colour-safe status, and a literal would not follow them. That includes hover:
+a hand-written `#e0855f` on `.primary:hover` once turned Teal buttons orange
+under the pointer.
+
+Every accent, in every theme, keeps 4.5:1 (WCAG AA) for button text on clay
+and on its hover, and for clay links on `--editor` and `--card`. A new accent
+or theme needs shades that pass. `apps/desktop/test/styles.test.ts` checks all
+of this (contrast per theme × accent, no clay-hued literal outside the tokens,
+no tinted literal in a `:hover`/`:focus`/`:active` rule), and the
+`KOVAN_SMOKE_ACCENTS=<shot prefix>` smoke hovers the real run button under
+Dark and Light × every accent and compares its paint to the tokens.
 
 ### Themes and appearance (item 96)
 
@@ -877,5 +887,6 @@ main and `isMac` (`renderer/platform.ts`) in the window. Nothing else forks.
 ### Before calling it done
 
 `npm run typecheck`, `npm test`, and for UI flows the smoke run
-(`npm run smoke`). Visual changes are checked by looking at the running app,
-not by reasoning about CSS. Record the item's status in `../improvements.md`.
+(`npm run smoke`); a colour change also runs the accent smoke (Tokens).
+Visual changes are checked by looking at the running app, not by reasoning
+about CSS. Record the item's status in `../improvements.md`.

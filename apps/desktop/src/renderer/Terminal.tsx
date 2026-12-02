@@ -41,7 +41,7 @@ function terminalTheme() {
   // The bright ANSI variants: a step further from the background.
   const bright = (hex: string) => mix(hex, far, light ? 0.18 : 0.22);
 
-  const clay = token('clay', light ? '#c0603c' : '#d97757');
+  const clay = token('clay', light ? '#af5737' : '#d97757');
   const red = lift(token('blocked', '#c4635a'));
   const green = lift(token('pass', '#6fa97f'));
   const yellow = lift(token('running', '#d0a05a'));

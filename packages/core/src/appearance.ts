@@ -27,12 +27,12 @@ export interface ThemeInfo {
 
 export const THEMES: ThemeInfo[] = [
   { id: 'dark', label: 'Dark', tone: 'dark', rail: '#0d0e11', editor: '#191b20', text: '#dad8d3', accent: '#d97757', hint: 'The default: warm, dark.' },
-  { id: 'light', label: 'Light', tone: 'light', rail: '#edebe5', editor: '#fbfaf7', text: '#2a2b2f', accent: '#c0603c', hint: 'Warm light.' },
+  { id: 'light', label: 'Light', tone: 'light', rail: '#edebe5', editor: '#fbfaf7', text: '#2a2b2f', accent: '#af5737', hint: 'Warm light.' },
   { id: 'oled', label: 'OLED Black', tone: 'dark', rail: '#000000', editor: '#0c0d0f', text: '#d5d5d1', accent: '#e47e5d', hint: 'True black, the least glow in a dark room.' },
   { id: 'graphite', label: 'Cool Graphite', tone: 'dark', rail: '#0e1116', editor: '#1a1f28', text: '#ccd3dc', accent: '#e07857', hint: 'A cooler, blue-grey dark.' },
   { id: 'ember', label: 'Ember Low Light', tone: 'dark', rail: '#100f0e', editor: '#1c1a18', text: '#c4bbaf', accent: '#d17759', hint: 'Dim and warm, for long evenings.' },
   { id: 'contrast', label: 'High Contrast', tone: 'dark', rail: '#000000', editor: '#101114', text: '#ffffff', accent: '#ff8a5b', hint: 'Maximum clarity; status always has a shape.' },
-  { id: 'paper', label: 'Paper Soft', tone: 'light', rail: '#eae7df', editor: '#f7f6f1', text: '#4a4742', accent: '#c0603c', hint: 'Softer light, less glare.' }
+  { id: 'paper', label: 'Paper Soft', tone: 'light', rail: '#eae7df', editor: '#f7f6f1', text: '#4a4742', accent: '#af5737', hint: 'Softer light, less glare.' }
 ];
 
 const BY_ID = new Map(THEMES.map((t) => [t.id, t]));

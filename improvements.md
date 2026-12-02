@@ -5,9 +5,32 @@ idea below is built, move it to **Done** with its item number and commit.
 
 ## Done
 
+### Item 186: The chosen accent reaches every hover, and stays readable (2026-12-02)
+
+On `main`. With Teal chosen, the solid buttons still
+turned orange under the pointer.
+
+- **Cause:** three hover rules wrote clay as a literal (`.primary:hover`
+  `#e0855f`, `.link:hover` and `.more:hover` `#f0a183`), so no accent reached
+  them. They use `--clay-bright` now.
+- **Light-mode contrast.** Button text and links fell under 4.5:1 for Clay
+  (3.98), Teal (3.95), Ochre (3.31), Slate, Ocean and Rose. Their light shades
+  are a step darker (Teal `#267e71`, Clay `#af5737`, Ochre `#8a6c24`…); Violet
+  already passed. Dark mode passed for all.
+- **`--on-clay`.** Text on a clay fill was four different literals (button,
+  filter count, unsaved Save, checkbox tick), and the count and tick stayed
+  dark on light-mode clay. One token now: dark on dark, near-white on light.
+- **Checks:** `apps/desktop/test/styles.test.ts` (52 tests: contrast for every
+  theme × accent, no clay-hued literal outside tokens, no tinted literal in a
+  hover/focus/active rule); it fails on the old hover and the old light Teal.
+  Smoke `KOVAN_SMOKE_ACCENTS` hovers the real run button in Dark and Light ×
+  7 accents and compares its paint with the tokens; passed twice on fresh
+  profiles, 14 shots looked at.
+- **Not covered:** the macOS accent, which is whatever System Settings gives.
+
 ### Item 185: Choose pull request reviewers per run, kept per repository (2026-12-02)
 
-On `main`. The run sheet's environment row left most of
+Commit [`ad759df`](https://github.com/idrisay/kovan/commit/ad759df) on `main`. The run sheet's environment row left most of
 its width empty, and the pull request reviewers in Shared values were all
 asked on every pull request, whichever repository it was in.
 
@@ -114,6 +137,12 @@ Commit [`55f9aad`](https://github.com/idrisay/kovan/commit/55f9aad) on `linux`.
 - Smoke item 179 fakes Mixpanel and checks both.
 
 ## Ideas
+
+- **Screenshot baselines and an accessibility scan.** The accent smoke takes
+  shots but nobody compares them. Playwright's Electron launcher with
+  `toHaveScreenshot()` would diff key screens per theme against committed
+  baselines, and `@axe-core/playwright` would scan them for contrast and
+  labels. Needs a fixed font rendering (a CI image) to keep diffs quiet.
 
 ### Discuss
 
