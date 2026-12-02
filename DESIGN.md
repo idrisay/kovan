@@ -8,6 +8,27 @@ The visual tokens live in `apps/desktop/src/renderer/styles.css`. This file
 explains how to use them and adds the behaviour and code rules that CSS
 can't express.
 
+### When general design advice disagrees
+
+This file is the brief. Outside guidance — the `frontend-design` skill, a
+style guide, a reviewer's taste — applies only where this file is silent, and
+loses where they disagree. Several of Kovan's settled choices are on that
+skill's list of generic tells, and each is here on purpose:
+
+| Looks like a default | Why Kovan keeps it |
+|---|---|
+| A warm clay accent near `#d97757` | The accent's meaning (rule 2), not decoration; and it's one of seven the user picks from |
+| Near-black surfaces (`#0d0e11`…`#1f2228`) instead of black | Elevation (rule 1) needs steps; pure black is its own theme, OLED |
+| Mono for small data | Rule 5: machine-written text is mono, so it reads as machine-written |
+| Uppercase, letter-spaced section labels | They mark sections in long, dense panes, at 10.5px (Type scale) |
+| `A · B · C` meta lines | Many short facts on one line in a narrow sidebar |
+| Hover tints on every row | Rows are the click targets; the tint says which one a click hits |
+
+To change one of these, change it here first, with the reason, as any other
+rule. Use the skill's process where it fits a new surface: a plan before
+code, one bold thing per screen, the quality floor (focus visible, reduced
+motion, contrast), screenshots to judge, plain action-named labels.
+
 ---
 
 ## 1. Visual language

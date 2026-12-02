@@ -7,8 +7,8 @@ idea below is built, move it to **Done** with its item number and commit.
 
 ### Item 186: The chosen accent reaches every hover, and stays readable (2026-12-02)
 
-On `main`. With Teal chosen, the solid buttons still
-turned orange under the pointer.
+Commit [`9ea6a72`](https://github.com/idrisay/kovan/commit/9ea6a72) on `main`. With Teal chosen, the solid
+buttons still turned orange under the pointer.
 
 - **Cause:** three hover rules wrote clay as a literal (`.primary:hover`
   `#e0855f`, `.link:hover` and `.more:hover` `#f0a183`), so no accent reached
@@ -27,6 +27,12 @@ turned orange under the pointer.
   7 accents and compares its paint with the tokens; passed twice on fresh
   profiles, 14 shots looked at.
 - **Not covered:** the macOS accent, which is whatever System Settings gives.
+- **Design advice has an order.** The `frontend-design` skill, installed for
+  Claude Code, lists clay near `#d97757`, mono data labels, uppercase
+  section labels and `A · B` meta lines as generic tells, and all four are
+  Kovan rules. DESIGN.md › "When general design advice disagrees" says this
+  file wins, why each choice stays, and what to take from the skill;
+  CLAUDE.md points there.
 
 ### Item 185: Choose pull request reviewers per run, kept per repository (2026-12-02)
 
