@@ -5,6 +5,21 @@ idea below is built, move it to **Done** with its item number and commit.
 
 ## Done
 
+### Item 190: The unblock prompt asks the reviewers to look again (2026-12-08)
+
+An unblock run fixed the code, pushed and replied to every thread, and the
+pull request still sat at "Changes requested": nobody had asked the
+reviewer to look again. The built-in unblock prompt now ends its GitHub work
+by listing each reviewer's latest review and re-requesting everyone (not the
+author, not bots) whose latest review is `CHANGES_REQUESTED`, `COMMENTED` or
+`DISMISSED`, with `gh pr edit --add-reviewer`. An approver is left alone. The
+agent confirms them in `requested_reviewers` and names them in its report.
+
+- **Checks:** `packages/core/test/prompts.test.ts` ("the unblock prompt");
+  the jq filter tried against a real pull request.
+- **A prompt edited in Settings › Prompts** keeps its own text and does not
+  get this; reset it to the built-in to pick it up.
+
 ### Item 188: Sessions come back after a restart (2026-12-02)
 
 The terminal host keeps sessions through a quit (item 114), but a reboot
