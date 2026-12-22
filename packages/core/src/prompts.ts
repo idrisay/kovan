@@ -49,6 +49,8 @@ Do not claim a check passed unless it actually ran and succeeded.
 \${reviewers}
 Push the result and reply to each review thread saying what you changed, as  my reply.
 
+Then ask the reviewers to look again; the pull request stays blocked until  they do. Find each reviewer's latest review with \`gh api repos/\${repo}/pulls/\${number}/reviews --jq '[.[] | select(.user.type != "Bot")] | group_by(.user.login) | map(last | {login: .user.login, state})'\`.  Re-request everyone, other than me, whose latest review is  \`CHANGES_REQUESTED\`, \`COMMENTED\` or \`DISMISSED\`, with \`gh pr edit \${number} --repo \${repo} --add-reviewer <login>\`.  Confirm they are listed in \`gh api repos/\${repo}/pulls/\${number}/requested_reviewers\`,  and name them in the report.
+
 \${attribution}
 
 \${report}`;

@@ -149,6 +149,10 @@ export class ShellEnvironment {
     const wanted = names.filter(isSafeCommandName);
     const missing = wanted.filter((name) => !this.described.has(name));
 
+    // What this call found for names the shell did not answer. Kept apart
+    // from `described`, which holds only what a shell actually said.
+    const unanswered = new Map<string, CommandKind>();
+
     if (missing.length > 0) {
       const env = await this.environment();
       // Names go in as positional parameters and are never interpolated into
@@ -167,16 +171,30 @@ export class ShellEnvironment {
             this.described.set(name, normaliseKind(kind));
           }
         }
-      } catch {
+      } catch (error) {
         // A shell that will not answer is not fatal; the PATH check below is
-        // a second opinion that can still find things.
+        // a second opinion that can still find things. Whatever it did print
+        // before failing (a timeout part way through) still counts.
+        const partial = (error as { stdout?: unknown }).stdout;
+        if (typeof partial === 'string') {
+          for (const line of partial.split('\n')) {
+            const [name, kind] = line.split(':').map((s) => s.trim());
+            if (name && kind) {
+              this.described.set(name, normaliseKind(kind));
+            }
+          }
+        }
       }
 
-      // Anything unanswered is absent, not unknown — otherwise every call
-      // re-asks for the same nothing.
+      // A name the shell never answered is absent *for this call* only. It
+      // used to be remembered as absent, and the memory lasts as long as the
+      // app: one slow shell at login (Kovan starting with the Mac) then hid
+      // every function and alias — `claude-admin`, a custom `nv-review` —
+      // until Kovan was quit, while executables still turned up through the
+      // PATH check below. Not remembering it means the next look asks again.
       for (const name of missing) {
         if (!this.described.has(name)) {
-          this.described.set(name, 'none');
+          unanswered.set(name, 'none');
         }
       }
 
@@ -189,10 +207,11 @@ export class ShellEnvironment {
       // sitting on the resolved PATH outranks a shell that said nothing.
       await Promise.all(
         missing
-          .filter((name) => this.described.get(name) === 'none')
+          .filter((name) => (this.described.get(name) ?? unanswered.get(name)) === 'none')
           .map(async (name) => {
             if (await this.which(name)) {
               this.described.set(name, 'command');
+              unanswered.delete(name);
             }
           })
       );
@@ -200,7 +219,7 @@ export class ShellEnvironment {
 
     return new Map(
       wanted.flatMap((name) => {
-        const kind = this.described.get(name);
+        const kind = this.described.get(name) ?? unanswered.get(name);
         return kind ? ([[name, kind]] as [string, CommandKind][]) : [];
       })
     );

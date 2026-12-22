@@ -5,6 +5,50 @@ idea below is built, move it to **Done** with its item number and commit.
 
 ## Done
 
+### Item 191: What Codex's review found (2026-12-22)
+
+Codex reviewed 0.3.0 and then this change. The fixes:
+
+- **A failed refresh keeps the lists.** One timeout emptied every queue and
+  called it just updated, under a notice saying the last good data was still
+  there. Each service now keeps its last answer and that answer's time until
+  it answers again, is disconnected, or is asked as another account. The
+  title bar's age is the last answer's. Two services refreshed at once no
+  longer drop each other's errors, and a request still out for one account no
+  longer answers the next account's.
+- **Secrets are never written readable.** Without the Keychain or a keyring,
+  a save wrote plain JSON over the encrypted file, losing the other tokens.
+  They now stay in memory until quit, and Settings says so. An older readable
+  file is encrypted when it can be; one that can't be decrypted is set aside
+  as `secrets.json.unreadable-<time>`.
+- **"Connected" means it answered**, and a service that failed is marked "not
+  working" in Settings › Connections.
+- **A cleared field is saved**, such as Sentry's "Only show one project".
+- **zsh's first-run setup** no longer gets the first letter of a command.
+- **The agent picker fix is in**: functions and aliases come back after one
+  slow shell (it had only been on its own branch).
+
+- **Checks:** `poller`, `secrets`, `connectionSave` and `shellReady` tests in
+  `apps/desktop/test`; smoke `KOVAN_SMOKE_ITEM191` with `--use-mock-keychain`.
+- **Not done:** the Jira account id used for mentions outlives a switch to
+  another Jira account until Kovan restarts, and the plain `npm run smoke`
+  still fails on an empty profile, where there is no pane to measure.
+
+### Item 190: The unblock prompt asks the reviewers to look again (2026-12-08)
+
+An unblock run fixed the code, pushed and replied to every thread, and the
+pull request still sat at "Changes requested": nobody had asked the
+reviewer to look again. The built-in unblock prompt now ends its GitHub work
+by listing each reviewer's latest review and re-requesting everyone (not the
+author, not bots) whose latest review is `CHANGES_REQUESTED`, `COMMENTED` or
+`DISMISSED`, with `gh pr edit --add-reviewer`. An approver is left alone. The
+agent confirms them in `requested_reviewers` and names them in its report.
+
+- **Checks:** `packages/core/test/prompts.test.ts` ("the unblock prompt");
+  the jq filter tried against a real pull request.
+- **A prompt edited in Settings › Prompts** keeps its own text and does not
+  get this; reset it to the built-in to pick it up.
+
 ### Item 188: Sessions come back after a restart (2026-12-02)
 
 The terminal host keeps sessions through a quit (item 114), but a reboot

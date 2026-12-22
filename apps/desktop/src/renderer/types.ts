@@ -134,6 +134,7 @@ export interface KovanApi {
   setNativeTheme(source: 'system' | 'light' | 'dark'): Promise<void>;
   systemAccent(): Promise<string | undefined>;
   setSecret(key: string, value: string): Promise<Snapshot>;
+  secretsPersist(): Promise<boolean>;
   onSnapshot(listener: (snapshot: Snapshot) => void): () => void;
 
   pullDetail(repo: string, number: number): Promise<PullDetail>;

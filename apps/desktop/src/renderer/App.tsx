@@ -591,6 +591,11 @@ function RefreshMenu({
   useMenuDismiss(open, () => setOpen(false));
 
   const rows = REFRESHABLE.filter((p) => snapshot.connected.includes(p.id));
+  // The age of what's on screen, so the last answer and not the last try:
+  // with every service failing, "4s ago" would be about nothing you can see.
+  const answered = Math.max(0, ...rows.map((p) => snapshot.refreshedAt[p.id] ?? 0));
+  const unanswered = answered === 0 && snapshot.errors.length > 0;
+  const updated = answered || snapshot.at;
 
   return (
     <div className="menu-host">
@@ -599,10 +604,10 @@ function RefreshMenu({
         className="stamp"
         aria-label="Refresh"
         aria-expanded={open}
-        title={`Updated at ${new Date(snapshot.at).toLocaleTimeString()} · checks again every minute`}
+        title={`${unanswered ? 'Nothing has answered yet' : `Updated at ${new Date(updated).toLocaleTimeString()}`} · checks again every minute`}
         onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
       >
-        {snapshot.refreshing ? 'refreshing' : freshness(snapshot.at, now)}
+        {snapshot.refreshing ? 'refreshing' : unanswered ? 'no answer' : freshness(updated, now)}
       </button>
       {open && (
         <div className="menu stamp-menu" role="menu" onClick={(e) => e.stopPropagation()}>
@@ -1932,6 +1937,7 @@ export function App() {
         <Settings
           onClose={() => { setConnecting(false); setSettingsSection(undefined); }}
           connected={snapshot.connected}
+          errors={snapshot.errors}
           section={settingsSection}
         />
       )}

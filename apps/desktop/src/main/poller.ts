@@ -105,6 +105,19 @@ export const EMPTY: Snapshot = {
   refreshingProviders: []
 };
 
+/** GitHub's part of the snapshot: from an answer, from what was there, or empty. */
+function pullFields(from?: Pick<Snapshot, 'viewer' | 'mine' | 'reviewRequested' | 'merged' | 'mergedTotal'>) {
+  const mine = from?.mine ?? [];
+  return {
+    viewer: from?.viewer ?? '',
+    blocked: mine.filter((pull) => isBlocked(pull)),
+    mine,
+    reviewRequested: from?.reviewRequested ?? [],
+    merged: from?.merged ?? [],
+    mergedTotal: from?.mergedTotal ?? 0
+  };
+}
+
 export class Poller {
   private readonly http: HttpClient;
   private readonly credentials: Credentials;
@@ -116,6 +129,10 @@ export class Poller {
   private inFlight?: AbortController;
   private lastRun = 0;
   private readonly refreshingProviders = new Set<PolledProvider>();
+  /** Which account each service's data on screen came from; see `keeps`. */
+  private readonly answeredAs = new Map<PolledProvider, string>();
+  /** The error "Show more" left behind, so the next one that works can take it back. */
+  private mergedError?: Snapshot['errors'][number];
   /** Item 119: you as Jira knows you, what was checked, and what the last check found. */
   private jiraMe?: { accountId: string };
   private mentionsCheckedAt?: number;
@@ -220,6 +237,7 @@ export class Poller {
       return value;
     };
 
+    const accounts = await this.accounts();
     const [github, jira, sentry] = await Promise.all([
       this.loadGitHub(connected, controller.signal, errors)
         .then(report('github', (g) => (g ? g.mine.length + g.reviewRequested.length : 0))),
@@ -232,35 +250,67 @@ export class Poller {
     }
 
     const now = Date.now();
+    const before = this.snapshot;
+    // A service that failed keeps what it last answered, and that answer's
+    // time: an outage used to empty every list and call it just updated,
+    // under a notice saying the last good data was still on screen.
+    const kept = (id: PolledProvider) => this.keeps(id, errors, accounts);
+    const refreshedAt: Snapshot['refreshedAt'] = {};
+    for (const [id, answer] of [['github', github], ['jira', jira], ['sentry', sentry]] as const) {
+      const last = before.refreshedAt[id];
+      if (answer) {
+        refreshedAt[id] = now;
+        this.answeredAs.set(id, accounts[id]);
+      } else if (kept(id) && last) {
+        refreshedAt[id] = last;
+      }
+    }
     const next: Snapshot = {
       at: now,
-      viewer: github?.viewer ?? '',
-      blocked: (github?.mine ?? []).filter((pull) => isBlocked(pull)),
-      mine: github?.mine ?? [],
-      reviewRequested: github?.reviewRequested ?? [],
-      // A refresh resets the window to its first page. Keeping an expanded
-      // list across refreshes would mean quietly re-fetching however many
-      // pages the user had opened, on a timer, for the rest of the session.
-      merged: github?.merged ?? [],
-      mergedTotal: github?.mergedTotal ?? 0,
+      // An answer resets the merged window to its first page. Keeping an
+      // expanded list across refreshes would mean quietly re-fetching however
+      // many pages the user had opened, on a timer, for the rest of the session.
+      ...pullFields(github ?? (kept('github') ? before : undefined)),
       loadingMerged: false,
       ...((github?.budget ?? this.snapshot.githubBudget) ? { githubBudget: github?.budget ?? this.snapshot.githubBudget } : {}),
-      tickets: jira ?? [],
+      tickets: jira ?? (kept('jira') ? before.tickets : []),
       ...(jira ? this.jiraActivity : {}),
-      sentryIssues: sentry ?? [],
+      sentryIssues: sentry ?? (kept('sentry') ? before.sentryIssues : []),
       connected,
       errors,
       refreshing: false,
-      refreshedAt: {
-        ...this.snapshot.refreshedAt,
-        ...(connected.includes('github') ? { github: now } : {}),
-        ...(connected.includes('jira') ? { jira: now } : {}),
-        ...(connected.includes('sentry') ? { sentry: now } : {})
-      },
+      refreshedAt,
       refreshingProviders: []
     };
     this.publish(next);
     return next;
+  }
+
+  /**
+   * Whether a service that brought nothing back keeps what it last answered:
+   * only when it failed, and only for the account that answer came from.
+   * Disconnected, turned off or switched to another account, its old items
+   * are not this account's and go.
+   *
+   * The account only, not the query, the Sentry project or the workspace:
+   * bringing another window forward changes the workspace, and doing that
+   * during an outage must not empty the list again.
+   */
+  private keeps(id: PolledProvider, errors: Snapshot['errors'], accounts: Record<PolledProvider, string>): boolean {
+    return errors.some((e) => e.provider === id) && this.answeredAs.get(id) === accounts[id];
+  }
+
+  /** Who each service is asked as. Compared, never shown or logged: it holds the token. */
+  private async accounts(): Promise<Record<PolledProvider, string>> {
+    const setting = (key: string) => this.host.config.get(key, '');
+    const [github, jira, sentry] = await Promise.all([
+      this.credentials.token('github'), this.credentials.token('jira'), this.credentials.token('sentry')
+    ]);
+    return {
+      github: JSON.stringify([github, setting('github.baseUrl')]),
+      jira: JSON.stringify([jira, setting('jira.baseUrl'), setting('jira.email')]),
+      sentry: JSON.stringify([sentry, setting('sentry.baseUrl'), setting('sentry.organization')])
+    };
   }
 
   /**
@@ -283,23 +333,15 @@ export class Poller {
     this.refreshingProviders.add(id);
     this.publish({ ...this.snapshot, refreshingProviders: [...this.refreshingProviders] });
 
-    const errors = this.snapshot.errors.filter((e) => e.provider !== id);
+    const errors: Snapshot['errors'] = [];
     const controller = new AbortController();
 
-    let patch: Partial<Snapshot> = {};
+    const accounts = await this.accounts();
+    let patch: Partial<Snapshot> | undefined;
     if (id === 'github') {
       const github = await this.loadGitHub(connected, controller.signal, errors);
       if (github) {
-        patch = {
-          viewer: github.viewer,
-          blocked: github.mine.filter((pull) => isBlocked(pull)),
-          mine: github.mine,
-          reviewRequested: github.reviewRequested,
-          merged: github.merged,
-          mergedTotal: github.mergedTotal,
-          loadingMerged: false,
-          ...(github.budget ? { githubBudget: github.budget } : {})
-        };
+        patch = { ...pullFields(github), loadingMerged: false, ...(github.budget ? { githubBudget: github.budget } : {}) };
       }
     } else if (id === 'jira') {
       const jira = await this.loadJira(connected, controller.signal, errors);
@@ -313,13 +355,33 @@ export class Poller {
       }
     }
 
+    // Another account was connected while this one was being asked, and the
+    // refresh that came with it has its data: this answer is the old one's.
+    if ((await this.accounts())[id] !== accounts[id]) {
+      this.refreshingProviders.delete(id);
+      this.publish({ ...this.snapshot, refreshingProviders: [...this.refreshingProviders] });
+      return this.snapshot;
+    }
+
+    // The time is the answer's, so a failure leaves it alone (see `refresh`).
+    const refreshedAt = { ...this.snapshot.refreshedAt };
+    if (patch) {
+      refreshedAt[id] = Date.now();
+      this.answeredAs.set(id, accounts[id]);
+    } else if (!this.keeps(id, errors, accounts)) {
+      delete refreshedAt[id];
+      patch = id === 'github' ? pullFields() : id === 'jira' ? { tickets: [] } : { sentryIssues: [] };
+    }
+
     this.refreshingProviders.delete(id);
     const next: Snapshot = {
       ...this.snapshot,
       ...patch,
       connected,
-      errors,
-      refreshedAt: { ...this.snapshot.refreshedAt, [id]: Date.now() },
+      // Joined now, not when this began: another service may have failed since,
+      // and dropping its error would pass its kept items off as fresh.
+      errors: [...this.snapshot.errors.filter((e) => e.provider !== id), ...errors],
+      refreshedAt,
       refreshingProviders: [...this.refreshingProviders]
     };
     this.publish(next);
@@ -357,19 +419,20 @@ export class Poller {
         merged: byMergedAt(more.pulls),
         mergedTotal: more.total,
         loadingMerged: false,
-        errors: this.snapshot.errors.filter((e) => e.provider !== 'github')
+        // Not a refresh's error: the open queues may still be old ones.
+        errors: this.snapshot.errors.filter((e) => e !== this.mergedError)
       };
       this.publish(next);
       return next;
     } catch (err) {
       this.host.log.error('Loading more merged pull requests failed', err);
+      const others = this.snapshot.errors.filter((e) => e !== this.mergedError);
+      const refreshFailed = others.some((e) => e.provider === 'github');
+      this.mergedError = refreshFailed ? undefined : { provider: 'github', message: message(err) };
       const next: Snapshot = {
         ...this.snapshot,
         loadingMerged: false,
-        errors: [
-          ...this.snapshot.errors.filter((e) => e.provider !== 'github'),
-          { provider: 'github' as const, message: message(err) }
-        ]
+        errors: this.mergedError ? [...others, this.mergedError] : others
       };
       this.publish(next);
       return next;

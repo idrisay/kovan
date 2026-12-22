@@ -97,7 +97,9 @@ export class HttpClient {
 
   async json<T>(url: string, options: RequestOptions = {}): Promise<T> {
     const method = options.method ?? 'GET';
-    const key = `${method} ${url}`;
+    // The headers too: they hold the token, and an answer to one account must
+    // not be handed to a request made as another.
+    const key = `${method} ${url} ${JSON.stringify(options.headers ?? {})}`;
 
     if (method === 'GET' && !options.mutating) {
       const existing = this.inFlight.get(key) as Promise<T> | undefined;

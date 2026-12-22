@@ -1178,6 +1178,7 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
   color: #a8c9b2; background: color-mix(in srgb, var(--pass) 14%, transparent);
   padding: 2px 8px; border-radius: 999px;
 }
+.badge.failing, :root[data-theme='light'] .badge.failing { color: var(--blocked-bright); background: color-mix(in srgb, var(--blocked) 14%, transparent); }
 .provider label, .run-controls label, .prompt-label {
   display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px;
 }

@@ -81,6 +81,23 @@ describe('substitution', () => {
   });
 });
 
+describe('the unblock prompt', () => {
+  // Fixed and replied to, the pull request still sat waiting: nobody had
+  // asked the reviewers to look again (item 190).
+  it('re-requests a review from those who asked for changes', () => {
+    const out = renderPullPrompt(DEFAULTUPDATETEMPLATE, pull);
+    expect(out).toContain('gh pr edit 42 --repo acme/web --add-reviewer <login>');
+    expect(out).toContain('gh api repos/acme/web/pulls/42/reviews');
+    expect(out).toContain('CHANGES_REQUESTED');
+    expect(out).toContain('gh api repos/acme/web/pulls/42/requested_reviewers');
+  });
+
+  it('asks only after the push and the replies', () => {
+    const out = renderPullPrompt(DEFAULTUPDATETEMPLATE, pull);
+    expect(out.indexOf('--add-reviewer')).toBeGreaterThan(out.indexOf('reply to each review thread'));
+  });
+});
+
 describe('the review prompt', () => {
   // Left to choose, agents mostly posted a plain comment (item 169).
   it('asks for a verdict, approve or request changes, not a comment', () => {
