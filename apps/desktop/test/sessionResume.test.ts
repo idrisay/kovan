@@ -24,7 +24,8 @@ const TWO = '99999999-8888-4777-8666-555555555555';
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), 'kovan-188-')); });
-afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+// Retried: a session list still being saved can land mid-removal.
+afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }); });
 
 describe('the Claude hook keeps the conversation id (item 188)', () => {
   const hookRun = async (state: string, payload: string, env: Record<string, string>) => {

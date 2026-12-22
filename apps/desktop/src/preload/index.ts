@@ -29,6 +29,8 @@ const api = {
   /** The accent colour chosen in System Settings, as "#rrggbb". */
   systemAccent: (): Promise<string | undefined> => ipcRenderer.invoke('kovan:system-accent'),
   setSecret: (key: string, value: string) => ipcRenderer.invoke('kovan:set-secret', key, value),
+  /** False when the OS can't encrypt: what is entered then lasts until quit. */
+  secretsPersist: (): Promise<boolean> => ipcRenderer.invoke('kovan:secrets-persist'),
   onSnapshot: (listener: (snapshot: unknown) => void) => {
     const handler = (_event: unknown, snapshot: unknown) => listener(snapshot);
     ipcRenderer.on('kovan:snapshot', handler);

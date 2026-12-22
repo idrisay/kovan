@@ -774,6 +774,7 @@ app.whenReady().then(async () => {
       return undefined;
     }
   });
+  ipcMain.handle('kovan:secrets-persist', () => host.secrets.persists());
   ipcMain.handle('kovan:set-secret', async (_event, key: string, value: string) => {
     await host.secrets.set(key, value);
     return poller.refresh(true);

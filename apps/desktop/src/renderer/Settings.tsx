@@ -21,6 +21,9 @@ import { ReviewersSettings } from './Reviewers';
 import { MixpanelHelp, MixpanelRailSetting } from './Mixpanel';
 import { KovanCommandSetting } from './KovanCommand';
 import { PromptSettings } from './PromptSettings';
+import { SecretsNote } from './SecretsNote';
+import { fieldsToSave, saveOutcome } from './connectionSave';
+import type { Snapshot } from './types';
 
 interface Field {
   key: string;
@@ -524,15 +527,20 @@ const SEARCH_INDEX: Record<SectionId, string[]> = {
 export function Settings({
   onClose,
   connected,
+  errors,
   section
 }: {
   onClose: () => void;
   /** A section to open with, e.g. 'agents' from the Review picker's "Add a reviewer…". */
   section?: string;
   connected: ProviderId[];
+  /** The services that didn't answer last time they were asked. */
+  errors: Snapshot['errors'];
 }) {
   const [fields, setFields] = useState<Record<string, Field[]>>({});
   const [values, setValues] = useState<Record<string, string>>({});
+  /** What the fields started from, or were last saved as. */
+  const [shown, setShown] = useState<Record<string, string>>({});
   const [launchAtLogin, setLaunchAtLogin] = useState(false);
   const [notify, setNotify] = useState(true);
   const [saving, setSaving] = useState('');
@@ -563,6 +571,7 @@ export function Settings({
         }
       }
       setValues(seed);
+      setShown(seed);
       setRaw(settings);
       setLaunchAtLogin(Boolean(settings['launchAtLogin']));
       setNotify(settings['notify.enabled'] !== false);
@@ -573,16 +582,13 @@ export function Settings({
     setSaving(section);
     setSaveResult((r) => ({ ...r, [section]: undefined as unknown as { ok: boolean; text: string } }));
     try {
-      for (const field of list) {
-        const value = values[field.key] ?? '';
-        if (!value) {
-          continue;
-        }
+      for (const { field, value } of fieldsToSave(list, values, shown)) {
         // Secrets go to the Keychain via safeStorage, settings to disk. The
         // renderer never reads either back.
         await (field.secret
           ? window.kovan.setSecret(field.key, value)
           : window.kovan.setSetting(field.key, value));
+        if (!field.secret) setShown((s) => ({ ...s, [field.key]: value }));
       }
       // A save that only touched non-secret fields (e.g. fixing a typo'd
       // project slug) never went through `setSecret`, which is the only
@@ -591,14 +597,10 @@ export function Settings({
       // showing "not connected" until the next scheduled poll, which is
       // exactly what looked like "does not return anything".
       if (section !== 'general' && section !== 'environment') {
-        await window.kovan.refresh();
+        const savedAt = Date.now();
+        const snapshot = await window.kovan.refresh();
         const missing = await window.kovan.missingFields(section as ProviderId);
-        setSaveResult((r) => ({
-          ...r,
-          [section]: missing.length === 0
-            ? { ok: true, text: 'Saved — connected.' }
-            : { ok: false, text: `Saved, but still missing: ${missing.join(', ')}.` }
-        }));
+        setSaveResult((r) => ({ ...r, [section]: saveOutcome(section as ProviderId, missing, snapshot, savedAt) }));
       } else {
         setSaveResult((r) => ({ ...r, [section]: { ok: true, text: 'Saved.' } }));
       }
@@ -633,6 +635,7 @@ export function Settings({
 
   const providers = Object.keys(fields);
   const label = (id: string) => PROVIDER_LABEL[id] ?? id;
+  const failing = (id: string) => errors.some((e) => e.provider === id);
   const themeName = (id: string) => THEMES.find((t) => t.id === id)?.label ?? id;
   const on = (key: string) => raw[key] !== false;
 
@@ -679,7 +682,7 @@ export function Settings({
       ].filter(Boolean).join(' · ');
     })(),
     connections: providers.length === 0 ? '' : [
-      ...providers.filter((id) => connected.includes(id as ProviderId)).map((id) => `✓ ${label(id)}`),
+      ...providers.filter((id) => connected.includes(id as ProviderId)).map((id) => (failing(id) ? `${label(id)} not working` : `✓ ${label(id)}`)),
       (() => {
         const off = providers.filter((id) => !connected.includes(id as ProviderId)).map(label);
         return off.length ? `${off.join(', ')} not connected` : '';
@@ -785,7 +788,7 @@ export function Settings({
           </>
         );
       case 'dictation':
-        return <DictationSettings />;
+        return <><SecretsNote /><DictationSettings /></>;
       case 'agents':
         return (
           <>
@@ -800,11 +803,13 @@ export function Settings({
       case 'prompts':
         return <PromptSettings initial={section?.startsWith('prompts:') ? section.slice('prompts:'.length) : undefined} />;
       case 'connections':
-        return providers.map((provider) => (
+        return <><SecretsNote />{providers.map((provider) => (
           <div key={provider} className="settings-connection">
             <h3>
               {label(provider)}
-              {connected.includes(provider as ProviderId) && <span className="badge">connected</span>}
+              {connected.includes(provider as ProviderId) && (failing(provider)
+                ? <span className="badge failing">not working</span>
+                : <span className="badge">connected</span>)}
             </h3>
             {provider === 'mixpanel' && <MixpanelHelp />}
             {(fields[provider] ?? []).map(field)}
@@ -821,9 +826,9 @@ export function Settings({
               <p className={saveResult[provider].ok ? 'settings-note ok' : 'settings-note error'}>{saveResult[provider].text}</p>
             )}
           </div>
-        ));
+        ))}</>;
       case 'environments':
-        return <TestEnvironmentSettings />;
+        return <><SecretsNote /><TestEnvironmentSettings /></>;
     }
   };
 

@@ -20,9 +20,11 @@
  * `KOVAN_SHOT=<path>` also writes a PNG of the window.
  */
 
-import { app, BrowserWindow, clipboard, ClipboardItem } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, safeStorage } from 'electron';
 import { latestDockMenu } from './dockMenu';
 import { existsSync, readdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import * as os from 'node:os';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
@@ -763,6 +765,11 @@ export async function smokeUi(
   }
   if (process.env['KOVAN_SMOKE_ACCENTS'] && mode === 'seeded') {
     return { accents: await driveAccents(win, process.env['KOVAN_SMOKE_ACCENTS']) };
+  }
+  if (process.env['KOVAN_SMOKE_ITEM191'] && mode === 'seeded' && sessions) {
+    // It saves a made-up Sentry connection, over yours in your own profile.
+    if (!process.env['KOVAN_USER_DATA']) throw new Error('item 191 needs KOVAN_USER_DATA, a throwaway profile');
+    return { item191: await driveItem191(win, poller, sessions, process.env['KOVAN_SMOKE_ITEM191']) };
   }
   if (process.env['KOVAN_SMOKE_ITEM187'] && mode === 'seeded') {
     return { item187: await driveItem187(win, process.env['KOVAN_SMOKE_ITEM187']) };
@@ -3241,7 +3248,10 @@ export async function smokeUi(
   // being one of them, so this alone must be enough to connect.
   await read(win, setField('auth token', 'smoke-test-token'));
   await clickSaveSentry();
-  await until(win, `document.querySelector('.settings-note.ok')`, 10_000);
+  // The made-up token is refused, or there is no network: what matters here is
+  // that nothing is "missing" any more. Item 191 checks the wording.
+  await until(win, `/^Saved/.test(document.querySelector('.provider .settings-note.ok, .provider .settings-note.error')?.textContent ?? '') &&
+    !document.querySelector('.provider .settings-note.error')?.textContent.includes('missing')`, 20_000);
   result['sentrySaveConnectedWithoutProject'] = {
     note: await read(win, `document.querySelector('.settings-note')?.textContent ?? ''`),
     badge: await read(win, `document.querySelector('.provider h3 .badge')?.textContent ?? ''`),
@@ -5496,6 +5506,132 @@ async function driveAccents(win: BrowserWindow, prefix: string): Promise<Record<
  * back where you left off — the view, the ticket, its scroll and the Filter
  * text — after the window reloads, as it does on a relaunch.
  */
+/**
+ * Item 191: what a failed refresh, a refused token, a cleared field, a
+ * Keychain that says no and zsh's first-run setup do, in the real app with a
+ * Sentry of its own on localhost. Run it with `--use-mock-keychain`, so the
+ * made-up token never meets the real one.
+ */
+async function driveItem191(win: BrowserWindow, poller: Poller, sessions: Sessions, prefix: string): Promise<Record<string, unknown>> {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const failures: string[] = [];
+  const expect = (ok: unknown, what: string) => { if (!ok) failures.push(what); };
+  const shot = async (name: string) => {
+    // A covered window isn't painted, and its first capture is the frame from
+    // before; taking one makes it paint, so the second is what's there now.
+    win.moveTop();
+    await win.webContents.capturePage();
+    win.webContents.invalidate();
+    await pause(600);
+    await writeFile(`${prefix}-${name}.png`, (await win.webContents.capturePage()).toPNG());
+    console.log(`shot: ${prefix}-${name}.png`);
+  };
+  const report: Record<string, unknown> = {};
+  const asked: string[] = [];
+  let refuses = false;
+  const sentry = createServer((request, response) => {
+    asked.push(request.url ?? '');
+    response.writeHead(refuses ? 401 : 200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(refuses ? { detail: 'Invalid token' } : [{
+      id: '1', shortId: 'WEB-1', title: 'TypeError: x is undefined', culprit: 'cart', permalink: 'https://sentry.example/1',
+      count: '3', userCount: 1, firstSeen: new Date().toISOString(), lastSeen: new Date().toISOString(), level: 'error', status: 'unresolved', project: { slug: 'web' }
+    }]));
+  });
+  await new Promise<void>((resolve) => { sentry.listen(0, '127.0.0.1', resolve); });
+
+  win.setSize(1280, 860);
+  win.show();
+  await until(win, `document.querySelector('.rail-item[aria-label="Settings"], [aria-label="Settings"]')`, 15_000);
+  await read(win, `window.kovan.setSetting('sentry.baseUrl', 'http://127.0.0.1:${(sentry.address() as AddressInfo).port}')`);
+  const openConnections = async () => {
+    await read(win, `document.querySelector('[aria-label="Settings"]')?.click()`);
+    await until(win, `document.querySelector('.settings-list')`, 5_000);
+    await read(win, `document.querySelector('.settings-row[data-section="connections"]:not(.open) .settings-row-head')?.click()`);
+    await until(win, `document.querySelector('.settings-connection h3')`, 5_000);
+  };
+  const closeSettings = async () => {
+    await read(win, `document.querySelector('.sheet-head button[aria-label="Close"]')?.click()`);
+    await until(win, `!document.querySelector('.settings-list')`, 5_000);
+  };
+  const card = `Array.from(document.querySelectorAll('.settings-connection')).find((c) => c.querySelector('h3').textContent.startsWith('Sentry'))`;
+  const fill = (label: string, value: string) => read(win, `(() => {
+    const input = Array.from(${card}.querySelectorAll('label')).find((l) => l.textContent.includes('${label}')).querySelector('input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${value}');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  /** Saves, and returns what the form then says. */
+  const save = async () => {
+    await read(win, `${card}.querySelector('.primary').click()`);
+    await pause(100);
+    await until(win, `${card}.querySelector('.settings-note.ok, .settings-note.error')`, 20_000);
+    await read(win, `${card}.querySelector('.primary').scrollIntoView({ block: 'center' })`);
+    return read(win, `${card}.querySelector('.settings-note.ok, .settings-note.error').textContent`);
+  };
+  const badge = () => read(win, `${card}.querySelector('.badge')?.textContent ?? ''`);
+
+  await openConnections();
+  await fill('organization slug', 'acme');
+  await fill('auth token', 'made-up');
+  await fill('Only show one project', 'web');
+  report['connected'] = [await save(), await badge()];
+  expect(String(report['connected']) === 'Saved — connected.,connected', `connected: ${report['connected']}`);
+  expect(asked.at(-1)?.startsWith('/api/0/projects/acme/web/'), `asked for the project: ${asked.at(-1)}`);
+
+  await fill('Only show one project', '');
+  await save();
+  report['clearedProject'] = await read(win, `window.kovan.settings().then((s) => s['sentry.project'])`);
+  expect(report['clearedProject'] === '', `cleared project: ${report['clearedProject']}`);
+  expect(asked.at(-1)?.startsWith('/api/0/organizations/acme/'), `asked for every project: ${asked.at(-1)}`);
+
+  refuses = true;
+  const answeredAt = poller.current().refreshedAt.sentry;
+  report['refused'] = [await save(), await badge()];
+  expect(String(report['refused']) === 'Saved, but Sentry rejected the token (check it in Settings).,not working', `refused: ${report['refused']}`);
+  await shot('refused');
+  report['kept'] = poller.current().sentryIssues.length;
+  expect(report['kept'] === 1, `issues kept after a failure: ${report['kept']}`);
+  expect(answeredAt && poller.current().refreshedAt.sentry === answeredAt, 'the age is still the last answer\'s');
+  await closeSettings();
+
+  const available = safeStorage.isEncryptionAvailable;
+  safeStorage.isEncryptionAvailable = () => false;
+  await openConnections();
+  await until(win, `document.querySelector('.settings-note.warn')`, 5_000);
+  report['noKeychain'] = await read(win, `document.querySelector('.settings-note.warn')?.textContent ?? ''`);
+  expect(String(report['noKeychain']).includes('until you quit Kovan'), `the warning: ${report['noKeychain']}`);
+  await read(win, `document.querySelector('.settings-note.warn')?.scrollIntoView({ block: 'center' })`);
+  await shot('no-keychain');
+  safeStorage.isEncryptionAvailable = available;
+  await closeSettings();
+  sentry.close();
+
+  // Apple's zsh skips the setup; one from Homebrew or a Linux package has it.
+  const zsh = ['/opt/homebrew/bin/zsh', '/usr/local/bin/zsh', '/usr/bin/zsh'].find((file) => existsSync(file));
+  if (zsh) {
+    const home = `${prefix}-zsh-home`;
+    await rm(home, { recursive: true, force: true });
+    await mkdir(home, { recursive: true });
+    const { id } = await sessions.open({ cwd: home, title: 'zsh', runnerName: 'Shell', shell: zsh, env: { HOME: home, ZDOTDIR: home }, line: 'echo typed-$((40+2))' });
+    const text = () => sessions.buffer(id).data;
+    const waits = async (needle: string, ms: number) => {
+      for (const end = Date.now() + ms; Date.now() < end; await pause(100)) if (text().includes(needle)) return true;
+      return false;
+    };
+    const setup = await waits('--- Type one of the keys', 15_000);
+    // Past the ceiling: a slow profile gets the line by then, the setup never.
+    await pause(5_000);
+    report['zshSetup'] = setup ? 'shown' : 'not shown';
+    expect(!setup || !text().includes('echo typed'), 'nothing typed into the setup');
+    if (setup) sessions.write(id, 'q');
+    report['zshRan'] = await waits('typed-42', 15_000);
+    expect(report['zshRan'], 'the command ran after it');
+    sessions.close(id);
+  }
+
+  if (failures.length > 0) throw new Error(`item 191: ${failures.join('; ')}\n${JSON.stringify(report)}`);
+  return report;
+}
+
 async function driveItem187(win: BrowserWindow, prefix: string): Promise<Record<string, unknown>> {
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const failures: string[] = [];

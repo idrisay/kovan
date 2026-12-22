@@ -241,6 +241,10 @@ dot-folder in your home, mode 600, never read back). nv-review is always the fir
   it's one people check.
 - **Settings sections**: an `h3`, a `.settings-note` explaining what it does in
   plain words, then controls. Steppers use `.font-size-control`.
+- **Saving a connection** (`connectionSave.ts`, item 191) says "connected" only
+  when the service answered after the save, and otherwise what went wrong in
+  `describeProblem`'s words. A cleared field is saved as cleared; only a blank
+  secret means "keep the saved one".
 - **Prompts** (`PromptSettings.tsx`, core `promptTemplates.ts`, item 181): the
   text each agent run starts from, one tab per kind (Implement a ticket, Fix a
   Sentry error, Review a pull request, Review pull requests together, Unblock
@@ -643,6 +647,7 @@ A new header item goes into `HeadParts`, not into one pane.
 - `describeProblem` turns raw errors into words. A new kind of failure goes there, with a test.
 - The status bar's service names are buttons that open `ProblemsPopover` (Now with Retry and Copy details, then Earlier). A failing one is `.statusbar-item.problem`.
 - `ProblemToast` says it once when a problem starts.
+- A service that fails keeps its last items and their time (`Poller.keeps`, item 191), for the same account only. Disconnecting it or connecting another account clears them. `snapshot.errors` says the items are old, so anything comparing two polls checks it first (`githubAnswered`).
 
 **Jira in Activity (item 119).**
 - Mentions are found by account id (`mentionsIn`), never by name, from the tickets updated since the last check in your projects (`JiraClient.mentionsSince`).
@@ -875,6 +880,9 @@ main and `isMac` (`renderer/platform.ts`) in the window. Nothing else forks.
   IPC and stored in the Keychain. The renderer only learns *whether* one is
   saved. An agent gets credentials as env vars that the prompt names, never
   the values.
+- **Never write a secret the OS can't encrypt** (item 191). It stays in memory
+  until Kovan quits, the encrypted file is left alone, and `SecretsNote` says
+  so above every field that takes one.
 - **Never build a shell string from data.** Use `spawn(executable, args)`. The
   only word ever interpolated into a shell line is a command name that has
   passed `isSafeCommandName`. Prompts go through a file (`"$(< file)"`) or
@@ -884,6 +892,9 @@ main and `isMac` (`renderer/platform.ts`) in the window. Nothing else forks.
   characters there: a longer line loses its Enter and the agent never starts
   (item 141). Big arguments go in files (`--settings <file>`), and
   `typeableLine` types anything over 900 characters as `. <script>`.
+- **Type only at a prompt** (`shellReady.ts`, item 191). A quiet shell can be
+  waiting for an answer: zsh's first-run setup took the first letter of the
+  command as one. Nothing is typed while it is up.
 - **Resolve commands through `shellEnvironment`.** It probes an *interactive*
   login shell, because that's where `.zshrc` puts PATH entries such as
   `~/.local/bin`. A GUI-launched app's own PATH is not enough.

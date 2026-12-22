@@ -49,6 +49,7 @@ import {
 import { scanForBell, scanForTitles } from './bell';
 import type { AgentState, StatusSource } from './agentStatus';
 import { localPty, type Pty, type PtyHosts } from './ptyClient';
+import { typeWhenReady } from './shellReady';
 
 export interface SessionInfo {
   id: string;
@@ -421,37 +422,7 @@ export class Sessions {
     this.attach(session);
     if (options.notice) this.output.fire({ id, data: options.notice });
 
-    if (options.line) {
-      // Waits for the shell's own startup output to go quiet, rather than a
-      // fixed beat. A fixed delay was typed into the shell mid-rc on anything
-      // slower to start than the guess — nvm, asdf, oh-my-zsh, a themed
-      // prompt computing git status asynchronously — and depending on the
-      // framework that line was echoed into a half-initialised prompt,
-      // swallowed entirely, or left sitting typed but never submitted: the
-      // exact "it does not run the process" this replaces.
-      const line = options.line;
-      let sent = false;
-      let idle: NodeJS.Timeout;
-      const settle = () => {
-        if (sent) return;
-        clearTimeout(idle);
-        idle = setTimeout(send, 250);
-      };
-      const send = () => {
-        if (sent) return;
-        sent = true;
-        clearTimeout(idle);
-        clearTimeout(ceiling);
-        pty.write(`${line}\r`);
-      };
-      // Nothing printed yet by a shell that shows its prompt without a word
-      // of startup chatter — 600ms is that case's own settle, not a guess at
-      // profile load time.
-      idle = setTimeout(send, 600);
-      // Whatever the profile does, it does not get forever.
-      const ceiling = setTimeout(send, 4_000);
-      pty.onData(settle);
-    }
+    if (options.line) typeWhenReady(pty, options.line);
 
     this.publish();
     return strip(session);
